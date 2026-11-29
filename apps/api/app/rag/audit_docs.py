@@ -2,11 +2,10 @@
 and content are grounded in them. It is rebuilt from the current data every time an audit, a
 competitor analysis, a social import or an AI insight completes."""
 import logging
-from collections import Counter
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import case, select
+from sqlalchemy import case, func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.competitors.analysis import brief
@@ -60,26 +59,24 @@ async def _website_section(db: AsyncSession, tenant_id: UUID, client_id: UUID) -
         scores = ", ".join(f"{r['strategy']} {r['score']}/100" for r in speed)
         lines.append(f"Home page speed: {scores}.")
 
+    # Grouped by rule in the database, so the counts are exact however many findings there are.
     rank = case(SEVERITY_ORDER, value=AuditFinding.severity, else_=9)
-    findings = (
-        await db.scalars(
-            select(AuditFinding)
-            .where(AuditFinding.audit_id == audit.id, AuditFinding.tenant_id == tenant_id)
-            .order_by(rank, AuditFinding.code, AuditFinding.id)
-            .limit(300)
+    worst = func.min(rank)
+    rows = await db.execute(
+        select(
+            AuditFinding.code, worst, func.count(), func.min(AuditFinding.title),
+            func.min(AuditFinding.recommendation),
         )
-    ).all()
-    pages = Counter(f.code for f in findings)
-    seen: set[str] = set()
+        .where(AuditFinding.audit_id == audit.id, AuditFinding.tenant_id == tenant_id)
+        .group_by(AuditFinding.code)
+        .order_by(worst, AuditFinding.code)
+        .limit(TOP_ISSUES)
+    )
+    severities = sorted(SEVERITY_ORDER, key=SEVERITY_ORDER.__getitem__)
     issues = []
-    for f in findings:
-        if f.code in seen:
-            continue
-        seen.add(f.code)
-        where = f" ({pages[f.code]} pages)" if pages[f.code] > 1 else ""
-        issues.append(f"- [{f.severity}] {f.title}{where}. Fix: {f.recommendation}")
-        if len(issues) == TOP_ISSUES:
-            break
+    for _code, level, count, title, recommendation in rows.all():
+        where = f" ({count} pages)" if count > 1 else ""
+        issues.append(f"- [{severities[level]}] {title}{where}. Fix: {recommendation}")
     if issues:
         lines.append("Top issues:\n" + "\n".join(issues))
     return "\n".join(lines)
@@ -177,6 +174,12 @@ async def refresh_audit_document(db: AsyncSession, tenant_id: UUID, client_id: U
     completion (or a Re-index) retries it."""
     try:
         await set_rls_context(db, tenant_id=tenant_id)
+        # One refresh per client at a time, held until the commit below: a second one waits,
+        # then reads the newest data and updates the document instead of adding another.
+        await db.execute(
+            text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))"),
+            {"key": f"audit_summary:{client_id}"},
+        )
         doc_id = await sync_auto_document(
             db, tenant_id=tenant_id, client_id=client_id, source_type=AUDIT_SUMMARY_TYPE,
             title=TITLE, text=await render_audit_document(db, tenant_id, client_id),

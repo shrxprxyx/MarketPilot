@@ -266,3 +266,58 @@ def test_importing_social_data_updates_the_document_and_it_cannot_be_deleted(
     gone = client.delete(f"/api/v1/documents/{docs[0].id}", headers=_auth(admin_token))
     assert gone.status_code == 409 and "audits" in gone.json()["detail"]
     assert len(_run(_documents(tenant_id, cid))) == 1
+
+
+def test_issue_counts_are_not_cut_off_by_a_large_number_of_findings(
+    cid: str, tenant_id: UUID
+) -> None:
+    async def seed() -> None:
+        async with db_engine.AsyncSessionLocal() as session:
+            await set_rls_context(session, tenant_id=tenant_id)
+            audit = Audit(
+                tenant_id=tenant_id, client_id=UUID(cid), type="website",
+                url="https://acme.test", status="succeeded", score=40, summary={},
+            )
+            session.add(audit)
+            await session.flush()
+            session.add_all(
+                AuditFinding(
+                    tenant_id=tenant_id, audit_id=audit.id, code=code, category="on_page",
+                    severity=severity, title=title, detail="d", url=f"https://acme.test/{n}",
+                    recommendation="Fix it.", metric={},
+                )
+                for code, severity, title, count in (
+                    ("title_missing", "high", "Page has no title", 350),
+                    ("img_alt", "low", "Image has no alt text", 3),
+                )
+                for n in range(count)
+            )
+            await session.commit()
+
+    _run(seed())
+    out = _run(_render(tenant_id, cid))
+    assert "- [high] Page has no title (350 pages). Fix: Fix it." in out
+    assert "- [low] Image has no alt text (3 pages). Fix: Fix it." in out  # was cut off
+
+
+def test_refreshes_at_the_same_moment_leave_one_document_with_the_latest_text(
+    cid: str, tenant_id: UUID, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Two audits finishing together each render from what they can see. Without a lock both
+    insert (two documents); with it the second waits and then updates the first."""
+    versions = iter(range(1, 10))
+
+    async def slow_render(*_: Any) -> str:
+        version = next(versions)
+        await asyncio.sleep(0.3)  # long enough for the other refresh to start meanwhile
+        return f"Audit summary\nversion {version}"
+
+    monkeypatch.setattr(audit_docs, "render_audit_document", slow_render)
+
+    async def both() -> None:
+        await asyncio.gather(_refresh(tenant_id, cid), _refresh(tenant_id, cid))
+
+    _run(both())
+    docs = _run(_documents(tenant_id, cid))
+    assert len(docs) == 1
+    assert docs[0].content.endswith("version 2")  # the refresh that ran last wins
