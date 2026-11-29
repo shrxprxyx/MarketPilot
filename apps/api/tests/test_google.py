@@ -20,6 +20,7 @@ from app.core.crypto import decrypt_secret, encrypt_secret
 from app.db.rls import set_rls_context
 from app.google import oauth, service
 from app.main import app
+from app.models.document import Document
 from app.models.google import GoogleLink, Integration
 from app.models.membership import Membership
 from app.models.user import User
@@ -675,3 +676,81 @@ def test_odd_answers_from_google_are_read_as_zero_not_a_crash(
     assert out["ga4"] == {
         "totals": {"sessions": 0, "users": 0, "conversions": 0}, "channels": [], "top_pages": [],
     }
+
+
+# ---------- the numbers in the client's RAG index (FR-AUD-14) ----------
+
+
+async def _summary_text(tenant_id: UUID, client_id: str) -> str:
+    async with db_engine.AsyncSessionLocal() as session:
+        await set_rls_context(session, tenant_id=tenant_id)
+        doc = await session.scalar(select(Document).where(
+            Document.client_id == UUID(client_id), Document.source_type == "audit_summary"
+        ))
+        return doc.content if doc else ""
+
+
+async def _age_metrics(tenant_id: UUID, client_id: str, hours: int) -> None:
+    async with db_engine.AsyncSessionLocal() as session:
+        await set_rls_context(session, tenant_id=tenant_id)
+        link = await session.scalar(
+            select(GoogleLink).where(GoogleLink.client_id == UUID(client_id))
+        )
+        assert link is not None
+        link.fetched_at = datetime.now(timezone.utc) - timedelta(hours=hours)
+        await session.commit()
+
+
+def test_the_first_pull_writes_the_numbers_into_the_index_and_later_views_do_not_churn_it(
+    admin_token: str, cid: str, tenant_id: UUID, index_queue: list[Any]
+) -> None:
+    url = f"/api/v1/clients/{cid}/analytics"
+    _connect(admin_token)
+    _link(admin_token, cid, ga4_property="properties/123", gsc_site="https://acme.test/")
+    queued_before = len(index_queue)
+    client.get(url, headers=_auth(admin_token))
+    text_now = asyncio.run(_summary_text(tenant_id, cid))
+    assert "1,200 sessions" in text_now and "120 clicks" in text_now
+    assert len(index_queue) == queued_before + 1
+
+    google.ga4 = lambda request: httpx.Response(200, json={"reports": [  # the numbers moved
+        {"rows": [{"metricValues": [{"value": "5000"}, {"value": "4000"}, {"value": "90"}]}]},
+        {}, {},
+    ]})
+    client.get(url, headers=_auth(admin_token))  # soon after: the index is left alone
+    assert len(index_queue) == queued_before + 1
+    assert "1,200 sessions" in asyncio.run(_summary_text(tenant_id, cid))
+
+    asyncio.run(_age_metrics(tenant_id, cid, hours=7))  # a few hours later: refreshed
+    client.get(url, headers=_auth(admin_token))
+    assert "5,000 sessions" in asyncio.run(_summary_text(tenant_id, cid))
+    assert len(index_queue) == queued_before + 2
+
+
+def test_unlinking_or_disconnecting_takes_the_numbers_out_of_the_index(
+    admin_token: str, cid: str, tenant_id: UUID
+) -> None:
+    _connect(admin_token)
+    _link(admin_token, cid, gsc_site="https://acme.test/")
+    client.get(f"/api/v1/clients/{cid}/analytics", headers=_auth(admin_token))
+    assert "120 clicks" in asyncio.run(_summary_text(tenant_id, cid))
+
+    _link(admin_token, cid)  # unlink
+    assert "120 clicks" not in asyncio.run(_summary_text(tenant_id, cid))
+
+    _link(admin_token, cid, gsc_site="https://acme.test/")
+    client.get(f"/api/v1/clients/{cid}/analytics", headers=_auth(admin_token))
+    assert "120 clicks" in asyncio.run(_summary_text(tenant_id, cid))
+    client.delete("/api/v1/integrations/google", headers=_auth(admin_token))
+    assert "120 clicks" not in asyncio.run(_summary_text(tenant_id, cid))
+
+
+def test_a_changed_link_replaces_the_old_propertys_numbers_in_the_index(
+    admin_token: str, cid: str, tenant_id: UUID
+) -> None:
+    _connect(admin_token)
+    _link(admin_token, cid, gsc_site="https://acme.test/")
+    client.get(f"/api/v1/clients/{cid}/analytics", headers=_auth(admin_token))
+    assert "120 clicks" in asyncio.run(_summary_text(tenant_id, cid))
+    _link(admin_token, cid, gsc_site="https://other.test/")  # numbers were dropped with the link
+    assert "120 clicks" not in asyncio.run(_summary_text(tenant_id, cid))

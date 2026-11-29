@@ -15,9 +15,11 @@ from app.core.crypto import decrypt_secret, encrypt_secret
 from app.google import data
 from app.google.oauth import GoogleError, ReconnectNeeded, Tokens, refresh
 from app.models.google import CONNECTED, GOOGLE, NEEDS_RECONNECT, GoogleLink, Integration
+from app.rag.audit_docs import refresh_audit_document
 
 STATE_SECONDS = 600
 EXPIRY_MARGIN = timedelta(seconds=60)
+INDEX_REFRESH_AFTER = timedelta(hours=6)
 
 
 def _now() -> datetime:
@@ -174,9 +176,14 @@ async def client_metrics(
                     errors[key] = str(exc)
 
     if fresh:
+        previous = link.fetched_at
         link.metrics = {"ga4": out["ga4"], "gsc": out["gsc"]}
         link.fetched_at = _now()
         await db.commit()
+        # The index only needs numbers a few hours old, so viewing the page does not re-embed
+        # the summary every time.
+        if previous is None or _now() - previous > INDEX_REFRESH_AFTER:
+            await refresh_audit_document(db, tenant_id, link.client_id)
     return {
         **out,
         "errors": errors,

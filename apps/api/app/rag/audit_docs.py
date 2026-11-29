@@ -12,6 +12,7 @@ from app.competitors.analysis import brief
 from app.competitors.service import GapNotReady, analysed_competitors, latest_audit, load_gap
 from app.db.rls import set_rls_context
 from app.models.audit import AuditFinding
+from app.models.google import GoogleLink
 from app.models.insight import AiInsight
 from app.models.social import SocialAccount
 from app.rag.auto_docs import AUDIT_SUMMARY_TYPE, sync_auto_document
@@ -21,6 +22,7 @@ from app.social.service import load_metrics
 logger = logging.getLogger(__name__)
 TITLE = "Audit summary"
 TOP_ISSUES = 10
+GOOGLE_ROWS = 5
 SEVERITY_ORDER = {"critical": 0, "high": 1, "medium": 2, "low": 3}
 
 
@@ -80,6 +82,43 @@ async def _website_section(db: AsyncSession, tenant_id: UUID, client_id: UUID) -
     if issues:
         lines.append("Top issues:\n" + "\n".join(issues))
     return "\n".join(lines)
+
+
+async def _google_section(db: AsyncSession, tenant_id: UUID, client_id: UUID) -> str:
+    """From the numbers saved at the last successful pull, never a live call to Google."""
+    link = await db.scalar(
+        select(GoogleLink).where(
+            GoogleLink.client_id == client_id, GoogleLink.tenant_id == tenant_id
+        )
+    )
+    if link is None or not link.metrics or link.fetched_at is None:
+        return ""
+    lines = [f"Google data, last 28 days (saved {link.fetched_at.date().isoformat()}):"]
+    ga4, gsc = link.metrics.get("ga4"), link.metrics.get("gsc")
+    if ga4:
+        t = ga4["totals"]
+        parts = [
+            f"{t['sessions']:,} sessions, {t['users']:,} users, {t['conversions']:,} conversions"
+        ]
+        if ga4["channels"]:
+            parts.append("channels: " + ", ".join(
+                f"{c['channel']} {c['sessions']:,}" for c in ga4["channels"][:GOOGLE_ROWS]))
+        if ga4["top_pages"]:
+            parts.append("top pages: " + ", ".join(
+                f"{p['path']} ({p['views']:,} views)" for p in ga4["top_pages"][:GOOGLE_ROWS]))
+        lines.append("- Analytics: " + "; ".join(parts) + ".")
+    if gsc:
+        t = gsc["totals"]
+        parts = [f"{t['clicks']:,} clicks, {t['impressions']:,} impressions, "
+                 f"CTR {t['ctr']}%, average position {t['position']}"]
+        if gsc["queries"]:
+            parts.append("top queries: " + ", ".join(
+                f"{q['query']} ({q['clicks']:,} clicks)" for q in gsc["queries"][:GOOGLE_ROWS]))
+        if gsc["pages"]:
+            parts.append("top pages: " + ", ".join(
+                f"{p['page']} ({p['clicks']:,} clicks)" for p in gsc["pages"][:GOOGLE_ROWS]))
+        lines.append("- Search Console: " + "; ".join(parts) + ".")
+    return "\n".join(lines) if len(lines) > 1 else ""
 
 
 async def _social_section(db: AsyncSession, tenant_id: UUID, client_id: UUID) -> str:
@@ -160,6 +199,7 @@ async def render_audit_document(db: AsyncSession, tenant_id: UUID, client_id: UU
     """"" when the client has no audit results at all (the document is then removed)."""
     sections = [
         await _website_section(db, tenant_id, client_id),
+        await _google_section(db, tenant_id, client_id),
         await _social_section(db, tenant_id, client_id),
         await _competitor_section(db, tenant_id, client_id),
         await _insight_section(db, tenant_id, client_id),

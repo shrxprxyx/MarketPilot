@@ -15,6 +15,7 @@ from app.main import app
 from app.models.audit import Audit, AuditFinding
 from app.models.competitor import Competitor, CompetitorAnalysis
 from app.models.document import Document
+from app.models.google import GoogleLink
 from app.models.insight import AiInsight
 from app.rag.audit_docs import refresh_audit_document, render_audit_document
 from app.rag.auto_docs import AUDIT_SUMMARY_TYPE
@@ -321,3 +322,49 @@ def test_refreshes_at_the_same_moment_leave_one_document_with_the_latest_text(
     docs = _run(_documents(tenant_id, cid))
     assert len(docs) == 1
     assert docs[0].content.endswith("version 2")  # the refresh that ran last wins
+
+
+GOOGLE_METRICS = {
+    "ga4": {
+        "totals": {"sessions": 1200, "users": 900, "conversions": 30},
+        "channels": [{"channel": "Organic Search", "sessions": 700}],
+        "top_pages": [{"path": "/pricing", "views": 500}],
+    },
+    "gsc": {
+        "totals": {"clicks": 120, "impressions": 4000, "ctr": 3.0, "position": 8.5},
+        "queries": [{"query": "solar panels", "clicks": 120, "impressions": 4000,
+                     "ctr": 3.0, "position": 8.5}],
+        "pages": [{"page": "https://acme.test/", "clicks": 120, "impressions": 4000,
+                   "ctr": 3.0, "position": 8.5}],
+    },
+}
+
+
+async def _seed_google(tenant_id: UUID, client_id: str, metrics: dict[str, Any] | None) -> None:
+    async with db_engine.AsyncSessionLocal() as session:
+        await set_rls_context(session, tenant_id=tenant_id)
+        session.add(GoogleLink(
+            tenant_id=tenant_id, client_id=UUID(client_id), ga4_property="properties/1",
+            metrics=metrics,
+            fetched_at=datetime(2026, 11, 29, 9, tzinfo=timezone.utc) if metrics else None,
+        ))
+        await session.commit()
+
+
+def test_the_saved_google_numbers_are_part_of_the_document(cid: str, tenant_id: UUID) -> None:
+    _run(_seed_google(tenant_id, cid, GOOGLE_METRICS))
+    out = _run(_render(tenant_id, cid))
+    assert "Google data, last 28 days (saved 2026-11-29):" in out
+    assert (
+        "- Analytics: 1,200 sessions, 900 users, 30 conversions; channels: Organic Search 700; "
+        "top pages: /pricing (500 views)."
+    ) in out
+    assert (
+        "- Search Console: 120 clicks, 4,000 impressions, CTR 3.0%, average position 8.5; "
+        "top queries: solar panels (120 clicks); top pages: https://acme.test/ (120 clicks)."
+    ) in out
+
+
+def test_a_link_without_any_pulled_numbers_adds_nothing(cid: str, tenant_id: UUID) -> None:
+    _run(_seed_google(tenant_id, cid, None))
+    assert _run(_render(tenant_id, cid)) == ""

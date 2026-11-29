@@ -25,6 +25,7 @@ from app.google import data, oauth, service
 from app.models.client import Client
 from app.models.google import GoogleLink
 from app.models.membership import Membership
+from app.rag.audit_docs import refresh_audit_document
 
 logger = logging.getLogger(__name__)
 router = APIRouter(tags=["google"])
@@ -167,6 +168,9 @@ async def disconnect(
     integration = await service.get_integration(db, current.tenant_id)
     if integration is None:
         raise ProblemException(404, "Not Found", "Google is not connected.")
+    linked = list(await db.scalars(
+        select(GoogleLink.client_id).where(GoogleLink.tenant_id == current.tenant_id)
+    ))
     await oauth.revoke(service.refresh_token_of(integration))
     await service.remove_connection(db, integration)
     log_audit(
@@ -174,6 +178,8 @@ async def disconnect(
         entity="integration", ip=client_ip(request),
     )
     await db.commit()
+    for linked_client in linked:  # their Google numbers leave the index
+        await refresh_audit_document(db, current.tenant_id, linked_client)
 
 
 @router.get("/integrations/google/properties", dependencies=[GOOGLE_CALLS])
@@ -226,6 +232,7 @@ async def set_link(
         if link is not None:
             await db.delete(link)
             await db.commit()
+            await refresh_audit_document(db, current.tenant_id, client_id)
         return LinkOut()
     if link is None:
         link = GoogleLink(tenant_id=current.tenant_id, client_id=client_id)
@@ -243,7 +250,10 @@ async def set_link(
         ip=client_ip(request),
     )
     await db.commit()
-    return LinkOut.model_validate(link, from_attributes=True)
+    out = LinkOut.model_validate(link, from_attributes=True)
+    if changed:  # numbers of the old property or site leave the index
+        await refresh_audit_document(db, current.tenant_id, client_id)
+    return out
 
 
 @router.get("/clients/{client_id}/analytics", dependencies=[GOOGLE_CALLS])
