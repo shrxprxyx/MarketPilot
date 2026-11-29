@@ -47,6 +47,7 @@ class CrawlResult:
     sitemap_url: str
     sitemap_present: bool = False
     sitemap_urls: int = 0
+    sitemap_lastmods: list[str] = field(default_factory=list)  # <lastmod> values, as written
     pages: dict[str, PageRecord] = field(default_factory=dict)
     external: dict[str, LinkCheck] = field(default_factory=dict)
     referrers: dict[str, list[str]] = field(default_factory=dict)  # url -> pages linking to it
@@ -146,6 +147,7 @@ async def _read_sitemap(fetcher: SafeFetcher, result: CrawlResult) -> None:
     if fetch.status == 200 and ("<urlset" in body or "<sitemapindex" in body):
         result.sitemap_present = True
         result.sitemap_urls = len(re.findall(r"<loc>", body))
+        result.sitemap_lastmods = re.findall(r"<lastmod>\s*([^<\s]+)\s*</lastmod>", body)
 
 
 async def _check_external(

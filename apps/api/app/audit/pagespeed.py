@@ -96,7 +96,7 @@ _MOBILE_AUDITS: dict[str, tuple[str, str, str, str]] = {
 _FAIL_THRESHOLD = 0.9
 
 
-def pick_pages(crawl: CrawlResult) -> list[str]:
+def pick_pages(crawl: CrawlResult, top: int = TOP_PAGES) -> list[str]:
     """The home page, then the pages the most other pages link to (shallower first on a tie)."""
     ok = {url: rec for url, rec in crawl.pages.items() if ok_page(rec)}
     home = crawl.start_url if crawl.start_url in ok else next(iter(ok), None)
@@ -106,7 +106,7 @@ def pick_pages(crawl: CrawlResult) -> list[str]:
         (url for url in ok if url != home),
         key=lambda url: (-len(crawl.referrers.get(url, [])), ok[url].depth),
     )
-    return [home, *rest[:TOP_PAGES]]
+    return [home, *rest[:top]]
 
 
 def _numeric(lighthouse: dict[str, Any], audit: str) -> float | None:
@@ -221,6 +221,7 @@ async def collect_pagespeed(
     on_progress: Progress | None = None,
     should_stop: ShouldStop | None = None,
     transport: httpx.AsyncBaseTransport | None = None,
+    top_pages: int = TOP_PAGES,
 ) -> tuple[dict[str, Any], list[Finding]]:
     """Returns (summary_dict, mobile_findings).
 
@@ -238,7 +239,7 @@ async def collect_pagespeed(
             [],
         )
 
-    pages = pick_pages(crawl)
+    pages = pick_pages(crawl, top_pages)
     jobs = [(url, strategy) for url in pages for strategy in STRATEGIES]
     results: list[PageSpeedResult] = []
     mobile_findings: list[Finding] = []

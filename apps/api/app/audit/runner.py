@@ -57,6 +57,7 @@ def _raw(crawl_result: CrawlResult) -> dict[str, object]:
                 "ms": rec.fetch.elapsed_ms,
                 "error": rec.fetch.error,
                 "title": rec.data.title if rec.data else None,
+                "description": rec.data.meta_description if rec.data else None,
                 "h1": rec.data.h1_count if rec.data else None,
                 "headings": rec.data.headings[:20] if rec.data else None,
             }
