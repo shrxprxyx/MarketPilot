@@ -29,6 +29,13 @@ class Settings(BaseSettings):
     # speed step and still finish.
     pagespeed_api_key: str = ""
 
+    # Google OAuth client for Analytics (GA4) and Search Console (read-only). Without these the
+    # Connect Google button reports that Google is not set up. The redirect URI is the web app's
+    # /api/integrations/google/callback (the web app proxies /api to this API).
+    google_client_id: str = ""
+    google_client_secret: str = ""
+    google_redirect_uri: str = ""
+
     @property
     def cors_origins(self) -> list[str]:
         return [o.strip() for o in self.allowed_origins.split(",") if o.strip()]
