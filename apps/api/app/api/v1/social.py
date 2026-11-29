@@ -5,7 +5,7 @@ from typing import Annotated, Any, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Request
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import IntegrityError
@@ -33,7 +33,16 @@ PREVIEW_ROWS = 10
 
 class AccountIn(BaseModel):
     platform: Platform
-    handle: str = Field(min_length=1, max_length=200)
+    handle: str = Field(max_length=200)
+
+    @field_validator("handle")
+    @classmethod
+    def _clean_handle(cls, v: str) -> str:
+        """Saved as typed without spaces or the leading @, so "@acme" and "acme" are one account."""
+        v = v.strip().lstrip("@").strip()
+        if not v:
+            raise ValueError("Enter the account's handle.")
+        return v
 
 
 class AccountOut(BaseModel):
@@ -109,7 +118,7 @@ async def add_account(
         tenant_id=current.tenant_id,
         client_id=client_id,
         platform=body.platform,
-        handle=body.handle.strip().lstrip("@"),
+        handle=body.handle,
     )
     db.add(account)
     try:
