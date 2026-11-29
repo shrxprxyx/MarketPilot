@@ -14,7 +14,8 @@ from app.models.document import Document
 BRAND_PROFILE_TYPE = "brand_profile"
 BRAND_PROFILE_TITLE = "Brand profile"
 # Types the user cannot delete (they are managed from elsewhere in the app).
-AUTO_SOURCE_TYPES = frozenset({BRAND_PROFILE_TYPE})
+AUDIT_SUMMARY_TYPE = "audit_summary"
+AUTO_SOURCE_TYPES = frozenset({BRAND_PROFILE_TYPE, AUDIT_SUMMARY_TYPE})
 
 
 def field_line(label: str, value: Any) -> str:

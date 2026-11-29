@@ -15,7 +15,8 @@ from app.competitors.analysis import analyse_site
 from app.config import settings
 from app.db.rls import set_rls_context
 from app.jobs.progress import is_cancelled, job_status, update_job
-from app.models.competitor import CompetitorAnalysis
+from app.models.competitor import Competitor, CompetitorAnalysis
+from app.rag.audit_docs import refresh_audit_document
 
 logger = logging.getLogger(__name__)
 MAX_PAGES = 25  # a competitor's site is sampled, not audited
@@ -61,6 +62,9 @@ async def run_competitor_analysis(
         )
         return
     url = row.url
+    client_id = await db.scalar(
+        select(Competitor.client_id).where(Competitor.id == row.competitor_id)
+    )
     await db.rollback()  # no transaction held open while the site is being crawled
 
     state = await job_status(db, tenant_id, job_id)
@@ -134,6 +138,8 @@ async def run_competitor_analysis(
             db, tenant_id, job_id, status="succeeded", message="Analysis complete",
             result_ref={"analysis_id": str(analysis_id)},
         )
+        if client_id is not None:
+            await refresh_audit_document(db, tenant_id, client_id)  # FR-AUD-14
     except Exception:
         logger.exception("Competitor analysis failed", extra={"analysis_id": str(analysis_id)})
         await db.rollback()

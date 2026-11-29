@@ -18,6 +18,7 @@ from app.config import settings
 from app.db.rls import set_rls_context
 from app.jobs.progress import is_cancelled, job_status, update_job
 from app.models.audit import Audit, AuditFinding
+from app.rag.audit_docs import refresh_audit_document
 
 logger = logging.getLogger(__name__)
 CRAWL_SHARE = (5, 85)
@@ -96,7 +97,7 @@ async def run_audit(
             message="The audit was deleted before it ran.",
         )
         return
-    url = audit.url
+    url, client_id = audit.url, audit.client_id
     await db.rollback()  # no transaction held open while the site is being crawled
 
     state = await job_status(db, tenant_id, job_id)
@@ -195,6 +196,7 @@ async def run_audit(
             message="Audit complete",
             result_ref={"audit_id": str(audit_id), "score": score, "findings": len(findings)},
         )
+        await refresh_audit_document(db, tenant_id, client_id)  # FR-AUD-14
 
     except Exception:
         logger.exception("Audit failed", extra={"audit_id": str(audit_id)})

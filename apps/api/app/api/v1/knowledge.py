@@ -24,7 +24,7 @@ from app.jobs.service import create_job, replay_or_none, validate_idempotency_ke
 from app.models.client import Client
 from app.models.document import Document
 from app.models.job import Job
-from app.rag.auto_docs import AUTO_SOURCE_TYPES
+from app.rag.auto_docs import AUTO_SOURCE_TYPES, BRAND_PROFILE_TYPE
 from app.rag.extract import (
     MAX_UPLOAD_BYTES,
     ExtractionError,
@@ -290,7 +290,9 @@ async def delete_document(
         raise ProblemException(
             409,
             "Conflict",
-            "This document is managed automatically from the Brand profile tab.",
+            "This document is managed automatically from the Brand profile tab."
+            if doc.source_type == BRAND_PROFILE_TYPE
+            else "This document is managed automatically from the client's audits.",
         )
     log_audit(
         db,

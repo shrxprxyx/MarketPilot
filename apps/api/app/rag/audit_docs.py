@@ -1,0 +1,189 @@
+"""The client's audit results as one auto-managed knowledge document (FR-AUD-14), so strategies
+and content are grounded in them. It is rebuilt from the current data every time an audit, a
+competitor analysis, a social import or an AI insight completes."""
+import logging
+from collections import Counter
+from typing import Any
+from uuid import UUID
+
+from sqlalchemy import case, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.competitors.analysis import brief
+from app.competitors.service import GapNotReady, analysed_competitors, latest_audit, load_gap
+from app.db.rls import set_rls_context
+from app.models.audit import AuditFinding
+from app.models.insight import AiInsight
+from app.models.social import SocialAccount
+from app.rag.auto_docs import AUDIT_SUMMARY_TYPE, sync_auto_document
+from app.rag.queue import enqueue_ingest
+from app.social.service import load_metrics
+
+logger = logging.getLogger(__name__)
+TITLE = "Audit summary"
+TOP_ISSUES = 10
+SEVERITY_ORDER = {"critical": 0, "high": 1, "medium": 2, "low": 3}
+
+
+def _pct(value: Any) -> str:
+    return "n/a" if value is None else f"{value}%"
+
+
+async def _website_section(db: AsyncSession, tenant_id: UUID, client_id: UUID) -> str:
+    audit = await latest_audit(db, tenant_id, client_id)
+    if audit is None:
+        return ""
+    summary = audit.summary or {}
+    when = audit.finished_at.date().isoformat() if audit.finished_at else "undated"
+    lines = [f"Website audit of {audit.url} ({when}): score {audit.score}/100."]
+    if summary.get("categories"):
+        lines.append(
+            "Category scores: "
+            + ", ".join(
+                f"{k.replace('_', '-')} {v}" for k, v in sorted(summary["categories"].items())
+            )
+            + "."
+        )
+    if summary.get("severity_counts"):
+        counts = summary["severity_counts"]
+        lines.append(
+            "Issues: "
+            + ", ".join(f"{counts[s]} {s}" for s in SEVERITY_ORDER if counts.get(s))
+            + f". {summary.get('pages_crawled', 0)} pages crawled."
+        )
+    home = audit.url.rstrip("/")
+    speed = [
+        r for r in (summary.get("pagespeed") or {}).get("results", [])
+        if r.get("score") is not None and r["url"].rstrip("/") == home
+    ]
+    if speed:
+        scores = ", ".join(f"{r['strategy']} {r['score']}/100" for r in speed)
+        lines.append(f"Home page speed: {scores}.")
+
+    rank = case(SEVERITY_ORDER, value=AuditFinding.severity, else_=9)
+    findings = (
+        await db.scalars(
+            select(AuditFinding)
+            .where(AuditFinding.audit_id == audit.id, AuditFinding.tenant_id == tenant_id)
+            .order_by(rank, AuditFinding.code, AuditFinding.id)
+            .limit(300)
+        )
+    ).all()
+    pages = Counter(f.code for f in findings)
+    seen: set[str] = set()
+    issues = []
+    for f in findings:
+        if f.code in seen:
+            continue
+        seen.add(f.code)
+        where = f" ({pages[f.code]} pages)" if pages[f.code] > 1 else ""
+        issues.append(f"- [{f.severity}] {f.title}{where}. Fix: {f.recommendation}")
+        if len(issues) == TOP_ISSUES:
+            break
+    if issues:
+        lines.append("Top issues:\n" + "\n".join(issues))
+    return "\n".join(lines)
+
+
+async def _social_section(db: AsyncSession, tenant_id: UUID, client_id: UUID) -> str:
+    accounts = await db.scalars(
+        select(SocialAccount)
+        .where(SocialAccount.client_id == client_id, SocialAccount.tenant_id == tenant_id)
+        .order_by(SocialAccount.platform, SocialAccount.handle)
+    )
+    lines = []
+    for account in accounts:
+        m = await load_metrics(db, tenant_id, account)
+        if m["posts"] == 0 and m["followers"] is None:
+            continue
+        parts = [f"{m['posts']} posts imported", f"engagement rate {_pct(m['engagement_rate'])}"]
+        if m["cadence"]["per_week"] is not None:
+            parts.append(f"{m['cadence']['per_week']} posts per week")
+        if m["followers"]:
+            f = m["followers"]
+            parts.append(f"followers {f['start']} to {f['end']} ({f['growth']:+d})")
+        if m["best_days"]:
+            parts.append(f"best day {m['best_days'][0]['key']}")
+        if m["best_formats"]:
+            parts.append(f"best format {m['best_formats'][0]['key']}")
+        lines.append(f"- {account.platform} @{account.handle}: " + ", ".join(parts) + ".")
+    return "Social media:\n" + "\n".join(lines) if lines else ""
+
+
+async def _competitor_section(db: AsyncSession, tenant_id: UUID, client_id: UUID) -> str:
+    analysed = await analysed_competitors(db, tenant_id, client_id)
+    if not analysed:
+        return ""
+    lines = []
+    for name, summary in analysed:
+        b = brief(name, summary, terms=6)
+        parts = [f"{b['sitemap_urls']} sitemap URLs"]
+        if b["changes_per_month"] is not None:
+            parts.append(f"{b['changes_per_month']} page changes per month")
+        if b["page_speed"]:
+            parts.append(
+                "home page speed " + ", ".join(f"{k} {v}" for k, v in b["page_speed"].items())
+            )
+        parts.append("keywords: " + ", ".join(b["keywords"]) if b["keywords"] else "no keywords")
+        if b["topics"]:
+            parts.append("topics: " + ", ".join(b["topics"]))
+        lines.append(f"- {name}: " + "; ".join(parts) + ".")
+    text = "Competitors:\n" + "\n".join(lines)
+    try:
+        gap = (await load_gap(db, tenant_id, client_id)).gap
+    except GapNotReady:
+        return text
+    if gap["shared_keywords"]:
+        text += "\nKeywords competitors use that the client's site does not: " + ", ".join(
+            g["term"] for g in gap["shared_keywords"]
+        ) + "."
+    if gap["shared_topics"]:
+        text += "\nTopics competitors cover that the client's site does not: " + ", ".join(
+            g["term"] for g in gap["shared_topics"]
+        ) + "."
+    return text
+
+
+async def _insight_section(db: AsyncSession, tenant_id: UUID, client_id: UUID) -> str:
+    rows = (
+        await db.scalars(
+            select(AiInsight)
+            .where(AiInsight.client_id == client_id, AiInsight.tenant_id == tenant_id)
+            .order_by(AiInsight.created_at.desc(), AiInsight.id.desc())
+        )
+    ).all()
+    newest: dict[tuple[str, UUID | None], AiInsight] = {}
+    for r in rows:
+        newest.setdefault((r.kind, r.subject_id), r)
+    lines = [f"- {r.kind}: {r.content['summary']}" for r in newest.values()]
+    return "AI insights:\n" + "\n".join(lines) if lines else ""
+
+
+async def render_audit_document(db: AsyncSession, tenant_id: UUID, client_id: UUID) -> str:
+    """"" when the client has no audit results at all (the document is then removed)."""
+    sections = [
+        await _website_section(db, tenant_id, client_id),
+        await _social_section(db, tenant_id, client_id),
+        await _competitor_section(db, tenant_id, client_id),
+        await _insight_section(db, tenant_id, client_id),
+    ]
+    body = "\n\n".join(s for s in sections if s)
+    return f"{TITLE}\n{body}" if body else ""
+
+
+async def refresh_audit_document(db: AsyncSession, tenant_id: UUID, client_id: UUID) -> None:
+    """Rebuilds and re-indexes the client's audit summary. Never raises: a finished audit,
+    import or insight must not fail because the index could not be updated; the next
+    completion (or a Re-index) retries it."""
+    try:
+        await set_rls_context(db, tenant_id=tenant_id)
+        doc_id = await sync_auto_document(
+            db, tenant_id=tenant_id, client_id=client_id, source_type=AUDIT_SUMMARY_TYPE,
+            title=TITLE, text=await render_audit_document(db, tenant_id, client_id),
+        )
+        await db.commit()
+        if doc_id is not None:
+            enqueue_ingest(tenant_id, doc_id)
+    except Exception:
+        logger.exception("Could not update the audit summary document")
+        await db.rollback()

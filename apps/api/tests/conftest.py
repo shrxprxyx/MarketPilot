@@ -60,3 +60,14 @@ def cleanup_test_data(use_null_pool: None) -> None:
                 print(f"[conftest] cleanup skipped: {exc}")
 
     asyncio.get_event_loop().run_until_complete(_delete())
+
+
+@pytest.fixture(autouse=True)
+def index_queue(monkeypatch: pytest.MonkeyPatch) -> list[tuple[object, object]]:
+    """The audit summary document is re-indexed through Celery, and tests have no broker.
+    Ask for this fixture to see what was queued."""
+    queued: list[tuple[object, object]] = []
+    monkeypatch.setattr(
+        "app.rag.audit_docs.enqueue_ingest", lambda tenant, doc: queued.append((tenant, doc))
+    )
+    return queued
