@@ -293,3 +293,34 @@ def test_members_read_but_cannot_change_and_tenants_are_isolated(
         assert client.get(url, headers=_auth(other_token)).status_code == 404
     assert _import(other_token, account, FB_CSV).status_code == 404
     assert _account(other_token, cid).status_code == 404
+
+
+def test_a_number_too_big_to_be_a_number_is_a_row_error_not_a_crash() -> None:
+    out = parse_export(
+        "facebook", "posts", "csv", "Publish time,Reach\n2026-11-02,1e999\n2026-11-03,-1e999\n"
+    )
+    assert out.rows == []
+    assert [e.message for e in out.errors] == ["reach must be a number."] * 2
+
+
+def test_a_count_the_database_cannot_store_is_caught_in_the_preview(
+    admin_token: str, cid: str
+) -> None:
+    account = _account(admin_token, cid).json()["id"]
+    csv = "Publish time,Reach\n2026-11-02,2147483647\n2026-11-03,2147483648\n"
+    preview = _import(admin_token, account, csv).json()
+    assert preview["valid"] == 1  # the largest storable count is fine
+    assert preview["errors"] == [{"row": 2, "message": "reach is too large."}]
+    committed = _import(admin_token, account, csv, commit=True)
+    assert committed.status_code == 422  # refused with a reason, not a 500
+
+
+@pytest.mark.parametrize("handle", ["@", "   ", "@@", " @ "])
+def test_a_handle_with_nothing_in_it_is_refused(admin_token: str, cid: str, handle: str) -> None:
+    assert _account(admin_token, cid, handle=handle).status_code == 422
+
+
+def test_a_handle_is_saved_without_spaces_or_leading_ats(admin_token: str, cid: str) -> None:
+    saved = _account(admin_token, cid, handle="  @@acme_ig ")
+    assert saved.status_code == 201 and saved.json()["handle"] == "acme_ig"
+    assert _account(admin_token, cid, handle="@acme_ig").status_code == 409  # the same account
