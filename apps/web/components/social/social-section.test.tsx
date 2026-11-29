@@ -32,6 +32,9 @@ let metricsState: { data?: unknown; isLoading: boolean; isError: boolean } = {
   isLoading: false,
   isError: false,
 };
+vi.mock("@/components/insights/insights-panel", () => ({
+  InsightsPanel: ({ path }: { path: string }) => <div>insights {path}</div>,
+}));
 const add = vi.fn();
 const remove = vi.fn();
 const importer = vi.fn();
@@ -72,6 +75,7 @@ describe("social metrics", () => {
     expect(screen.getByText("+50 (50%)")).toBeInTheDocument();
     expect(screen.getByText("Behind the scenes")).toBeInTheDocument();
     expect(screen.getByText(/Best day: Tue/)).toBeInTheDocument();
+    expect(screen.getByText("insights /social-accounts/s1/insights")).toBeInTheDocument();
   });
 
   it("asks for an import when there is no data yet", () => {

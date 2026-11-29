@@ -64,6 +64,9 @@ let gap: { data?: unknown; isLoading: boolean; error: unknown } = {
   isLoading: false,
   error: null,
 };
+vi.mock("@/components/insights/insights-panel", () => ({
+  InsightsPanel: ({ path }: { path: string }) => <div>insights {path}</div>,
+}));
 const add = vi.fn();
 const remove = vi.fn();
 const analyse = vi.fn();
@@ -156,6 +159,7 @@ describe("results", () => {
     as("manager");
     const { rerender } = render(<CompetitorsSection clientId="c1" />);
     expect(screen.getByText("pumps")).toBeInTheDocument();
+    expect(screen.getByText("insights /clients/c1/competitors/insights")).toBeInTheDocument();
     gap = {
       data: undefined,
       isLoading: false,

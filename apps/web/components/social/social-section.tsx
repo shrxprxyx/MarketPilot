@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { FormError } from "@/components/auth/auth-card";
+import { InsightsPanel } from "@/components/insights/insights-panel";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
@@ -297,6 +298,7 @@ export function SocialSection({ clientId }: { clientId: string }) {
               )}
             </header>
             <Metrics accountId={account.id} />
+            <InsightsPanel path={`/social-accounts/${account.id}/insights`} />
             {canWrite && <ImportPanel account={account} />}
           </article>
         ))

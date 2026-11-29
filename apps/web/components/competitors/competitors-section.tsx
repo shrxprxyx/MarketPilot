@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { FormError } from "@/components/auth/auth-card";
+import { InsightsPanel } from "@/components/insights/insights-panel";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -265,6 +266,7 @@ export function CompetitorsSection({ clientId }: { clientId: string }) {
             <div className="flex flex-col gap-3 border-t pt-6">
               <h3 className="font-medium">Gap analysis</h3>
               <Gap clientId={clientId} />
+              <InsightsPanel path={`/clients/${clientId}/competitors/insights`} />
             </div>
           )}
         </>
