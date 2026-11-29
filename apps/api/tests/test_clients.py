@@ -309,3 +309,24 @@ def test_editing_a_client_applies_the_same_limits(admin_token: str) -> None:
     assert ok.status_code == 200, ok.text
     assert ok.json()["website_url"] == "https://ok.test"
     assert ok.json()["goals"] == ["grow"]
+
+
+def test_simultaneous_first_saves_of_a_brand_profile_all_succeed(admin_token: str) -> None:
+    from concurrent.futures import ThreadPoolExecutor
+
+    created = client.post(
+        "/api/v1/clients", json={"name": "Race Co"}, headers=_auth(admin_token)
+    ).json()
+    url = f"/api/v1/clients/{created['id']}/brand-profile"
+
+    def save(n: int) -> int:
+        with TestClient(app, raise_server_exceptions=False) as own:  # one client per thread
+            return own.put(
+                url, json={"voice": f"voice {n}", "tone": f"tone {n}"}, headers=_auth(admin_token)
+            ).status_code
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        codes = list(pool.map(save, range(8)))
+    assert codes == [200] * 8  # the others used to crash on the unique key with a 500
+    saved = client.get(url, headers=_auth(admin_token)).json()
+    assert saved["voice"].startswith("voice ") and saved["tone"] == f"tone {saved['voice'][6:]}"

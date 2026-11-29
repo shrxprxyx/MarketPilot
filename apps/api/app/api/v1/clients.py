@@ -256,6 +256,12 @@ async def upsert_brand_profile(
     db: DB,
 ) -> BrandProfile:
     await _get_client_or_404(db, current, client_id)
+    # Saves for one client run one after another: two first saves at once would both insert
+    # the profile and one would crash on its unique key. NO KEY UPDATE does not block the
+    # foreign-key checks of other writers.
+    await db.scalar(
+        select(Client.id).where(Client.id == client_id).with_for_update(key_share=True)
+    )
     profile = await db.scalar(
         select(BrandProfile).where(
             BrandProfile.client_id == client_id, BrandProfile.tenant_id == current.tenant_id
