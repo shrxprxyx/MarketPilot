@@ -60,6 +60,7 @@ class ImportIn(BaseModel):
     format: Literal["csv", "json"]
     content: str = Field(min_length=1)
     commit: bool = False  # false only validates and previews
+    date_order: Literal["mdy", "dmy"] | None = None  # for dates such as 03/04/2026
 
 
 class ImportOut(BaseModel):
@@ -177,7 +178,9 @@ async def import_export(
 ) -> ImportOut:
     account = await _account_or_404(db, current, account_id)
     try:
-        parsed = parse_export(account.platform, body.kind, body.format, body.content)
+        parsed = parse_export(
+            account.platform, body.kind, body.format, body.content, body.date_order
+        )
     except ImportFileError as exc:
         raise ProblemException(422, "Unprocessable Entity", str(exc)) from exc
 

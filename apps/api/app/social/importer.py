@@ -61,7 +61,13 @@ _DAILY = {
     "impressions": ["impressions"],
 }
 _REQUIRED = {"posts": "posted_at", "daily": "day"}
-_DATE_FORMATS = ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M", "%m/%d/%Y %H:%M", "%m/%d/%Y", "%Y-%m-%d")
+_DATE_FORMATS = ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M", "%Y-%m-%d")
+# 03/04/2026 is March 4 or 3 April: the order is taken from the file or chosen by the user.
+_SLASH_FORMATS = {
+    "mdy": ("%m/%d/%Y %H:%M", "%m/%d/%Y"),
+    "dmy": ("%d/%m/%Y %H:%M", "%d/%m/%Y"),
+}
+_SLASH_DATE = re.compile(r"^\s*(\d{1,2})/(\d{1,2})/\d{4}")
 
 
 class ImportFileError(ValueError):
@@ -117,12 +123,45 @@ def _lookup(row: dict[str, Any], names: list[str]) -> Any:
     return None
 
 
-def _datetime(value: Any) -> datetime:
+def _date_order(rows: list[dict[str, Any]], names: list[str], chosen: str | None) -> str:
+    """"mdy" or "dmy" for dates written with slashes. A date such as 25/12/2026 can only be read
+    one way, which settles the whole file; if every date is ambiguous the user must say."""
+    if chosen:
+        return chosen
+    day_first = month_first = ambiguous = False
+    for row in rows:
+        match = _SLASH_DATE.match(str(_lookup(row, names) or ""))
+        if match is None:
+            continue
+        first, second = int(match[1]), int(match[2])
+        if first > 12 and second > 12:
+            continue  # not a date in either order; the row reports it
+        if first > 12:
+            day_first = True
+        elif second > 12:
+            month_first = True
+        else:
+            ambiguous = True
+    if day_first and month_first:
+        raise ImportFileError(
+            "The dates use both day/month and month/day order. Use one order, or YYYY-MM-DD."
+        )
+    if day_first:
+        return "dmy"
+    if month_first or not ambiguous:
+        return "mdy"
+    raise ImportFileError(
+        "Dates like 03/04/2026 can be read two ways. Choose the date order, "
+        "or use YYYY-MM-DD dates."
+    )
+
+
+def _datetime(value: Any, order: str) -> datetime:
     text = str(value).strip()
     try:
         parsed = datetime.fromisoformat(text.replace("Z", "+00:00"))
     except ValueError:
-        for fmt in _DATE_FORMATS:
+        for fmt in (*_DATE_FORMATS, *_SLASH_FORMATS[order]):
             try:
                 parsed = datetime.strptime(text, fmt)  # noqa: DTZ007 - made aware just below
                 break
@@ -147,11 +186,11 @@ def _count(value: Any, name: str, *, blank: int | None) -> int | None:
     return number
 
 
-def _posts_row(row: dict[str, Any], cols: dict[str, list[str]]) -> dict[str, Any]:
+def _posts_row(row: dict[str, Any], cols: dict[str, list[str]], order: str) -> dict[str, Any]:
     raw_date = _lookup(row, cols["posted_at"])
     if raw_date is None:
         raise ValueError(f"{cols['posted_at'][0]} is missing.")
-    posted_at = _datetime(raw_date)
+    posted_at = _datetime(raw_date, order)
     title = _lookup(row, cols["title"])
     title = str(title).strip()[:300] if title is not None else None
     ref = _lookup(row, cols["ref"])
@@ -168,19 +207,21 @@ def _posts_row(row: dict[str, Any], cols: dict[str, list[str]]) -> dict[str, Any
     return out
 
 
-def _daily_row(row: dict[str, Any], cols: dict[str, list[str]]) -> dict[str, Any]:
+def _daily_row(row: dict[str, Any], cols: dict[str, list[str]], order: str) -> dict[str, Any]:
     raw_day = _lookup(row, cols["day"])
     if raw_day is None:
         raise ValueError(f"{cols['day'][0]} is missing.")
     return {
-        "day": _datetime(raw_day).date(),
+        "day": _datetime(raw_day, order).date(),
         "followers": _count(_lookup(row, cols["followers"]), "followers", blank=None),
         "reach": _count(_lookup(row, cols["reach"]), "reach", blank=0),
         "impressions": _count(_lookup(row, cols["impressions"]), "impressions", blank=0),
     }
 
 
-def parse_export(platform: str, kind: str, fmt: str, content: str) -> ImportResult:
+def parse_export(
+    platform: str, kind: str, fmt: str, content: str, date_order: str | None = None
+) -> ImportResult:
     cols = template(platform, kind)
     rows = _read(content, fmt)
     if not rows:
@@ -190,13 +231,14 @@ def parse_export(platform: str, kind: str, fmt: str, content: str) -> ImportResu
         raise ImportFileError(
             f"Missing the '{required[0]}' column. Found: {', '.join(sorted(rows[0])) or 'none'}."
         )
+    order = _date_order(rows, required, date_order)
     build = _posts_row if kind == "posts" else _daily_row
     key = "ref" if kind == "posts" else "day"
     result = ImportResult(total=len(rows))
     seen: dict[Any, dict[str, Any]] = {}
     for number, row in enumerate(rows, start=1):
         try:
-            parsed = build(row, cols)
+            parsed = build(row, cols, order)
         except ValueError as exc:
             result.errors.append(RowError(number, str(exc)))
             continue

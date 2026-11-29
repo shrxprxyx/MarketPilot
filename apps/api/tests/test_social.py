@@ -126,6 +126,7 @@ def test_each_platform_reads_its_own_export_columns() -> None:
         "linkedin", "posts", "csv",
         "Created date,Post title,Impressions,Unique impressions,Reactions,Reposts\n"
         "11/02/2026,Hello,100,80,9,3\n",
+        date_order="mdy",  # 11/02 alone could be 2 November or 11 February
     )
     assert li.rows[0]["reach"] == 80 and li.rows[0]["shares"] == 3 and li.rows[0]["likes"] == 9
     assert li.rows[0]["ref"].startswith("2026-11-02")  # no id column: date + title
@@ -324,3 +325,53 @@ def test_a_handle_is_saved_without_spaces_or_leading_ats(admin_token: str, cid: 
     saved = _account(admin_token, cid, handle="  @@acme_ig ")
     assert saved.status_code == 201 and saved.json()["handle"] == "acme_ig"
     assert _account(admin_token, cid, handle="@acme_ig").status_code == 409  # the same account
+
+
+def _dates(*values: str, order: str | None = None) -> list[Any]:
+    rows = "".join(f"{v},1\n" for v in values)
+    return [r["posted_at"].date() for r in parse_export(
+        "facebook", "posts", "csv", f"Publish time,Reach\n{rows}", date_order=order
+    ).rows]
+
+
+def test_the_date_order_is_taken_from_a_date_that_can_only_be_read_one_way() -> None:
+    # 25/12 can only be day first, 12/25 only month first; 03/04 then follows the file
+    assert _dates("25/12/2026", "03/04/2026") == [date(2026, 12, 25), date(2026, 4, 3)]
+    assert _dates("12/25/2026", "03/04/2026") == [date(2026, 12, 25), date(2026, 3, 4)]
+    assert _dates("12/25/2026 14:30") == [date(2026, 12, 25)]  # with a time
+    assert _dates("2026-04-03", "2026-12-25") == [date(2026, 4, 3), date(2026, 12, 25)]  # ISO
+
+
+def test_dates_that_can_be_read_two_ways_must_be_settled_by_the_user() -> None:
+    with pytest.raises(ImportFileError, match="two ways"):
+        _dates("03/04/2026", "05/06/2026")
+    assert _dates("03/04/2026", order="dmy") == [date(2026, 4, 3)]
+    assert _dates("03/04/2026", order="mdy") == [date(2026, 3, 4)]
+    # a chosen order that the file contradicts is a row error, not a silent misread
+    out = parse_export(
+        "facebook", "posts", "csv", "Publish time,Reach\n25/12/2026,1\n", date_order="mdy"
+    )
+    assert out.rows == [] and "Cannot read the date" in out.errors[0].message
+
+
+def test_a_file_mixing_both_orders_is_refused() -> None:
+    with pytest.raises(ImportFileError, match="both"):
+        _dates("25/12/2026", "12/25/2026")
+
+
+def test_daily_totals_follow_the_same_date_rules() -> None:
+    out = parse_export("instagram", "daily", "csv", "Date,Followers\n31/01/2026,10\n", )
+    assert out.rows[0]["day"] == date(2026, 1, 31)
+    with pytest.raises(ImportFileError, match="two ways"):
+        parse_export("instagram", "daily", "csv", "Date,Followers\n01/02/2026,10\n")
+
+
+def test_the_api_asks_for_the_date_order_and_accepts_it(admin_token: str, cid: str) -> None:
+    account = _account(admin_token, cid).json()["id"]
+    csv = "Publish time,Reach\n03/04/2026,5\n"
+    ambiguous = _import(admin_token, account, csv)
+    assert ambiguous.status_code == 422 and "two ways" in ambiguous.json()["detail"]
+    chosen = _import(admin_token, account, csv, date_order="dmy", commit=True)
+    assert chosen.status_code == 200
+    assert chosen.json()["sample"][0]["posted_at"].startswith("2026-04-03")
+    assert _import(admin_token, account, csv, date_order="ymd").status_code == 422  # not an option
