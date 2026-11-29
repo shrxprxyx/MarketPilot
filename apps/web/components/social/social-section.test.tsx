@@ -155,6 +155,29 @@ describe("import", () => {
     expect(await screen.findByText("Imported 2 rows.")).toBeInTheDocument();
   });
 
+  it("sends the chosen date order, and nothing when it is left on detect", async () => {
+    as("manager");
+    importer.mockResolvedValue({ committed: false, total: 1, valid: 1, errors: [], sample: [] });
+    render(<SocialSection clientId="c1" />);
+    await userEvent.upload(screen.getByLabelText("Export file"), csv());
+    await userEvent.click(screen.getByRole("button", { name: "Preview" }));
+    expect(importer.mock.calls.at(-1)?.[0]).not.toHaveProperty("date_order");
+    await userEvent.selectOptions(screen.getByLabelText("Date order"), "dmy");
+    await userEvent.click(screen.getByRole("button", { name: "Preview" }));
+    expect(importer).toHaveBeenLastCalledWith(expect.objectContaining({ date_order: "dmy" }));
+  });
+
+  it("asks the user to choose when the dates can be read two ways", async () => {
+    as("manager");
+    importer.mockRejectedValue(
+      new ApiError(422, "Unprocessable Entity", "Dates like 03/04/2026 can be read two ways."),
+    );
+    render(<SocialSection clientId="c1" />);
+    await userEvent.upload(screen.getByLabelText("Export file"), csv());
+    await userEvent.click(screen.getByRole("button", { name: "Preview" }));
+    expect(await screen.findByText(/can be read two ways/)).toBeInTheDocument();
+  });
+
   it("lists bad rows and blocks the import", async () => {
     as("manager");
     importer.mockResolvedValue({

@@ -13,6 +13,7 @@ export type SocialAccount = {
 };
 
 export type ImportKind = "posts" | "daily";
+export type DateOrder = "mdy" | "dmy";
 export type ImportResult = {
   committed: boolean;
   total: number;
@@ -82,6 +83,7 @@ export function useImportExport(accountId: string) {
       format: "csv" | "json";
       content: string;
       commit: boolean;
+      date_order?: DateOrder;
     }) =>
       apiFetch<ImportResult>(`/social-accounts/${accountId}/import`, {
         method: "POST",

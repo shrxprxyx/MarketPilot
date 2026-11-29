@@ -16,6 +16,7 @@ import {
   useImportExport,
   useSocialAccounts,
   useSocialMetrics,
+  type DateOrder,
   type ImportKind,
   type ImportResult,
   type Platform,
@@ -38,6 +39,7 @@ const num = (n: number | null | undefined) => (n == null ? "–" : n.toLocaleStr
 function ImportPanel({ account }: { account: SocialAccount }) {
   const importer = useImportExport(account.id);
   const [kind, setKind] = useState<ImportKind>("posts");
+  const [dateOrder, setDateOrder] = useState<DateOrder | "">("");
   const [file, setFile] = useState<{ format: "csv" | "json"; content: string } | null>(null);
   const [preview, setPreview] = useState<ImportResult | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -56,7 +58,12 @@ function ImportPanel({ account }: { account: SocialAccount }) {
     if (!file) return;
     setError(null);
     try {
-      const result = await importer.mutateAsync({ kind, ...file, commit });
+      const result = await importer.mutateAsync({
+        kind,
+        ...file,
+        commit,
+        ...(dateOrder && { date_order: dateOrder }),
+      });
       setPreview(result);
       setSaved(result.committed);
     } catch (e) {
@@ -79,6 +86,19 @@ function ImportPanel({ account }: { account: SocialAccount }) {
         >
           <option value="posts">Posts</option>
           <option value="daily">Daily totals (followers, reach)</option>
+        </Select>
+        <Select
+          aria-label="Date order"
+          value={dateOrder}
+          onChange={(e) => {
+            setDateOrder(e.target.value as DateOrder | "");
+            setPreview(null);
+          }}
+          className="h-10 w-auto"
+        >
+          <option value="">Dates: detect</option>
+          <option value="mdy">Month first (03/04 = March 4)</option>
+          <option value="dmy">Day first (03/04 = 3 April)</option>
         </Select>
         <Input
           aria-label="Export file"
