@@ -8,6 +8,7 @@ from app.models.audit import Audit, AuditFinding  # noqa: F401
 from app.models.audit_log import AuditLog  # noqa: F401
 from app.models.brand_profile import BrandProfile  # noqa: F401
 from app.models.client import Client  # noqa: F401
+from app.models.competitor import Competitor, CompetitorAnalysis  # noqa: F401
 from app.models.document import Document, DocumentChunk  # noqa: F401
 from app.models.invite import Invite  # noqa: F401
 from app.models.job import Job  # noqa: F401
