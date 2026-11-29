@@ -28,7 +28,8 @@ Doc = list[list[str]]
 
 
 def tokens(text: str) -> list[str]:
-    words = re.findall(r"[a-z][a-z0-9]{2,}", text.lower().replace("'s", ""))
+    # A word starts with a letter of any script and has at least three letters or digits.
+    words = re.findall(r"[^\W\d_][^\W_]{2,}", text.lower().replace("'s", ""))
     return [w for w in words if w not in STOPWORDS]
 
 

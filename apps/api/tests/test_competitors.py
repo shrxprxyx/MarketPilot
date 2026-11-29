@@ -73,6 +73,13 @@ def test_tokens_drop_stopwords_short_words_and_possessives() -> None:
     assert tokens("The Best Solar Panel's Guide to 5G!") == ["solar", "panel", "guide"]
 
 
+def test_words_keep_their_accents_and_scripts_without_spaces_stay_whole() -> None:
+    assert tokens("Café München Überblick naïve") == ["café", "münchen", "überblick", "naïve"]
+    # no spaces inside a script: a run of letters is one word; two-letter words are dropped
+    assert tokens("太陽光 パネル、設置") == ["太陽光", "パネル"]
+    assert tokens("snake_case 5G x1") == ["snake", "case"]
+
+
 def test_terms_are_ranked_by_tf_idf_and_phrases_need_two_mentions() -> None:
     docs = [
         page_doc("Solar panels", None, ["Battery storage"]),
