@@ -169,3 +169,21 @@ def gap_analysis(
         "shared_keywords": common(shared_keywords),
         "shared_topics": common(shared_topics),
     }
+
+
+def brief(name: str, summary: dict[str, Any], terms: int = 8) -> dict[str, Any]:
+    """A competitor's analysis in a few lines, for the AI insights and the RAG summary."""
+    results = (summary.get("pagespeed") or {}).get("results") or []
+    speed = {r["strategy"]: r["score"] for r in results if r.get("score") is not None}
+    cad = summary.get("cadence") or {}
+    return {
+        "name": name,
+        "pages_sampled": summary.get("pages_crawled"),
+        "sitemap_urls": (summary.get("sitemap") or {}).get("urls"),
+        "changes_per_month": cad.get("per_month"),
+        "changed_last_30d": cad.get("last_30d"),
+        "page_speed": speed,
+        "signals": summary.get("signals"),
+        "keywords": [t["term"] for t in summary.get("keywords", [])[:terms]],
+        "topics": [t["term"] for t in summary.get("topics", [])[:terms]],
+    }
