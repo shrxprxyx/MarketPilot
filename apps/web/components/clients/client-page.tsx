@@ -1,6 +1,8 @@
 "use client";
 
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
+import { AnalyticsSection } from "@/components/analytics/analytics-section";
 import { AuditsSection } from "@/components/audits/audits-section";
 import { CompetitorsSection } from "@/components/competitors/competitors-section";
 import { SocialSection } from "@/components/social/social-section";
@@ -14,6 +16,10 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ApiError } from "@/lib/api/problem";
 import { useClient } from "@/lib/queries/clients";
 
+const TABS = [
+  "overview", "brand", "knowledge", "strategy", "audits", "social", "competitors", "analytics",
+];
+
 const BackLink = () => (
   <Link
     href="/clients"
@@ -25,6 +31,8 @@ const BackLink = () => (
 
 export function ClientPage({ id }: { id: string }) {
   const { data: client, isLoading, error } = useClient(id);
+  // Google sends the browser back here with ?tab=analytics after connecting.
+  const requestedTab = useSearchParams()?.get("tab") ?? "";
 
   if (isLoading) {
     return <Skeleton data-testid="client-skeleton" className="h-40 w-full max-w-4xl" />;
@@ -63,7 +71,7 @@ export function ClientPage({ id }: { id: string }) {
         </div>
       </header>
 
-      <Tabs defaultValue="overview">
+      <Tabs defaultValue={TABS.includes(requestedTab) ? requestedTab : "overview"}>
         <TabsList variant="line">
           <TabsTrigger value="overview">Overview</TabsTrigger>
           <TabsTrigger value="brand">Brand profile</TabsTrigger>
@@ -72,6 +80,7 @@ export function ClientPage({ id }: { id: string }) {
           <TabsTrigger value="audits">Audits</TabsTrigger>
           <TabsTrigger value="social">Social</TabsTrigger>
           <TabsTrigger value="competitors">Competitors</TabsTrigger>
+          <TabsTrigger value="analytics">Analytics</TabsTrigger>
         </TabsList>
         <TabsContent value="overview" className="pt-6">
           <ClientOverview client={client} />
@@ -94,6 +103,9 @@ export function ClientPage({ id }: { id: string }) {
         </TabsContent>
         <TabsContent value="competitors" className="pt-6">
           <CompetitorsSection clientId={client.id} />
+        </TabsContent>
+        <TabsContent value="analytics" className="pt-6">
+          <AnalyticsSection clientId={client.id} />
         </TabsContent>
       </Tabs>
     </div>

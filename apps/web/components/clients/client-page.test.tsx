@@ -37,15 +37,34 @@ vi.mock("@/components/knowledge/knowledge-section", () => ({
 vi.mock("@/components/audits/audits-section", () => ({
   AuditsSection: ({ clientId }: { clientId: string }) => <div>audits-panel {clientId}</div>,
 }));
+let search = "";
+vi.mock("next/navigation", () => ({ useSearchParams: () => new URLSearchParams(search) }));
+vi.mock("@/components/analytics/analytics-section", () => ({
+  AnalyticsSection: ({ clientId }: { clientId: string }) => <div>analytics-panel {clientId}</div>,
+}));
 vi.mock("@/components/strategy/strategy-section", () => ({
   StrategySection: ({ clientId }: { clientId: string }) => <div>strategy-panel {clientId}</div>,
 }));
 
 beforeEach(() => {
   query = { data: client(), isLoading: false, error: null };
+  search = "";
 });
 
 describe("ClientPage", () => {
+  it("opens the tab named in the address, such as after returning from Google", () => {
+    search = "tab=analytics&google=connected";
+    render(<ClientPage id="c1" />);
+    expect(screen.getByRole("tab", { name: "Analytics" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByText("analytics-panel c1")).toBeInTheDocument();
+  });
+
+  it("ignores a tab name it does not know", () => {
+    search = "tab=nonsense";
+    render(<ClientPage id="c1" />);
+    expect(screen.getByRole("tab", { name: "Overview" })).toHaveAttribute("aria-selected", "true");
+  });
+
   it("shows the client name as the heading", () => {
     render(<ClientPage id="c1" />);
     expect(screen.getByRole("heading", { name: "Acme Pets" })).toBeInTheDocument();
@@ -68,6 +87,7 @@ describe("ClientPage", () => {
       "Audits",
       "Social",
       "Competitors",
+      "Analytics",
     ]);
     expect(screen.getByRole("tab", { name: "Overview" })).toHaveAttribute("aria-selected", "true");
     expect(screen.getByText("overview-panel Acme Pets")).toBeInTheDocument();
