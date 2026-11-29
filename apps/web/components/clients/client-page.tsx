@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { AuditsSection } from "@/components/audits/audits-section";
+import { CompetitorsSection } from "@/components/competitors/competitors-section";
 import { SocialSection } from "@/components/social/social-section";
 import { BrandProfileForm } from "@/components/clients/brand-profile-form";
 import { ClientOverview } from "@/components/clients/client-overview";
@@ -70,6 +71,7 @@ export function ClientPage({ id }: { id: string }) {
           <TabsTrigger value="strategy">Strategy</TabsTrigger>
           <TabsTrigger value="audits">Audits</TabsTrigger>
           <TabsTrigger value="social">Social</TabsTrigger>
+          <TabsTrigger value="competitors">Competitors</TabsTrigger>
         </TabsList>
         <TabsContent value="overview" className="pt-6">
           <ClientOverview client={client} />
@@ -89,6 +91,9 @@ export function ClientPage({ id }: { id: string }) {
         </TabsContent>
         <TabsContent value="social" className="pt-6">
           <SocialSection clientId={client.id} />
+        </TabsContent>
+        <TabsContent value="competitors" className="pt-6">
+          <CompetitorsSection clientId={client.id} />
         </TabsContent>
       </Tabs>
     </div>
