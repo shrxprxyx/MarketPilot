@@ -42,13 +42,15 @@ endpoint) with per-call cost tracking and a monthly budget.
 | **AI gateway (BYOM)** | Encrypted connections to OpenAI, Anthropic, Ollama or OpenAI-compatible endpoints; Test button with model listing; per-task routing with fallback (a connection that a route uses cannot be deleted until the routing changes; analysis defaults to temperature 0.3, other tasks to 0.7); native structured output with schema validation and repair; token streaming and embeddings in the provider adapters; retries and a deadline |
 | **Usage, cost and budget** | Every call recorded (tokens, latency, estimated cost); usage dashboard grouped by day, client, task or model; monthly budget with an 80% warning and an optional hard stop; pre-flight cost estimate |
 | **Strategy generation** | Monthly strategy per client (summary, objectives with KPIs, channels, risks) grounded in retrieved knowledge, versioned, with the source chunks and the cost shown; figures the model quotes that were not in its input are flagged as warnings |
+| **Audits** | Website audit: a polite same-site crawler (robots.txt, 1 request per second, 100 pages) behind an SSRF guard, on-page, link and redirect checks, a weighted 0 to 100 score with a fix for every finding, PageSpeed Insights (Core Web Vitals) and Lighthouse mobile-friendliness, history and a comparison with the previous audit. Social: per-platform CSV/JSON import (Facebook, Instagram, LinkedIn) with a preview and deterministic metrics. Competitors: up to 5 per client with on-page signals, sitemap cadence, TF-IDF keywords and topics, and a gap analysis. AI insights written on top of those numbers through the `analysis` route, and a per-client audit summary kept in the RAG index |
+| **Google** | Read-only OAuth for Analytics (GA4) and Search Console: tokens stored encrypted, a property and site chosen per client, 28 days of traffic and search numbers, the last good numbers kept when Google is unreachable, and a reconnect prompt when Google rejects the refresh token |
 | **Protection** | Per-user and per-tenant rate limits on strategy generation, uploads, re-index and search; structured JSON logs with request, tenant and job IDs and secret redaction |
 | **Onboarding** | A getting-started checklist on the dashboard (add a client, connect a model, generate a strategy) and a working New client button |
-| **Quality** | 381 API tests (96% coverage, 80% enforced in CI), 353 web unit tests, 8 Playwright end-to-end tests including WCAG 2.1 A and AA axe scans, database-level isolation tests, a retrieval hit-rate evaluation, a load smoke script, CI on every push |
+| **Quality** | 549 API tests (97% coverage, 80% enforced in CI), 424 web unit tests, 8 Playwright end-to-end tests including WCAG 2.1 A and AA axe scans, database-level isolation tests, a retrieval hit-rate evaluation, a load smoke script, CI on every push |
 
-Not built yet (see the [roadmap](#15-status-and-roadmap)): website audits and crawler, Google
-integrations, content generation, calendar, Kanban board, PDF reports, WordPress/Trello/Asana
-integrations, password reset, notifications, and tenant data export and deletion.
+Not built yet (see the [roadmap](#15-status-and-roadmap)): content generation, calendar, Kanban
+board, PDF reports, WordPress/Trello/Asana integrations, password reset, notifications, and
+tenant data export and deletion.
 
 ---
 
@@ -1011,7 +1013,7 @@ Notes:
 
 ## 15. Status and roadmap
 
-The SRS delivers the product in six phases. Phase 2 (the AI core) is complete and reviewed.
+The SRS delivers the product in six phases. Phase 2 (the AI core) is complete and reviewed, and Phase 3 (the audit engine) is complete.
 
 ```mermaid
 flowchart LR
@@ -1021,14 +1023,14 @@ flowchart LR
     p4 --> p5["Phase 5<br/>Collaboration and reports<br/>Kanban, real time, PDF,<br/>WordPress, Trello, Asana"]
     p5 --> p6["Phase 6<br/>Polish<br/>seed data, accessibility,<br/>performance, docs, demo"]
     classDef done fill:#1f6f43,stroke:#14502f,color:#ffffff
-    class p1,p2 done
+    class p1,p2,p3 done
 ```
 
 | Phase | Focus | State |
 | --- | --- | --- |
 | 1. Foundation | Monorepo, Compose stack, auth, tenants, RBAC, RLS, isolation tests, CI | Done (deployment not done) |
 | 2. AI core | AI gateway and BYOM UI, RAG ingestion and retrieval, usage tracking | Done: a strategy runs on the user's own key with sources and cost recorded |
-| 3. Audit engine | Crawler, SEO checks, PageSpeed, social import, competitors, Google OAuth | Not started |
+| 3. Audit engine | Crawler, SEO checks, PageSpeed, social import, competitors, Google OAuth | Done: website, social and competitor audits with AI insights, Google Analytics and Search Console, and audit results in the client's RAG index |
 | 4. Generators | Tasks, 30-day calendar, content, variations, SEO scoring, SSE progress | Not started (the strategy generator was built early as the Phase 2 vertical slice) |
 | 5. Collaboration and reports | Kanban, real-time, analytics, PDF reports, WordPress, Trello, Asana | Not started |
 | 6. Polish | Seed data, accessibility, performance, docs, pitch | Not started (axe accessibility checks and a load smoke test already exist) |
@@ -1036,6 +1038,8 @@ flowchart LR
 **Known gaps in what exists**
 
 - Not built: password reset, notifications, and tenant data export and deletion.
+- While the Google Cloud app is in Testing mode, Google expires refresh tokens after about 7
+  days; the Analytics tab then asks an admin to reconnect and keeps showing the last numbers.
 - Automatic brand profile indexing does not create a job, so that document is polled. Strategy
   generation is not a job, so it has no progress stream.
 - Rate limits allow requests when Redis is unreachable, by design.
