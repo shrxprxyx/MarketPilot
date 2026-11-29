@@ -14,16 +14,17 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.v1.clients import _http_url
 from app.audit.queue import enqueue_competitor_analysis
 from app.auth.dependencies import CurrentUser, get_current_user, require_role
-from app.competitors.analysis import client_docs, gap_analysis
+from app.competitors.analysis import brief
+from app.competitors.service import GapNotReady, load_gap
 from app.core.audit import log_audit
 from app.core.errors import ProblemException
 from app.core.rate_limit import rate_limit
 from app.core.request import client_ip
 from app.db.rls import set_rls_context
 from app.db.session import get_db
+from app.insights.service import InsightOut, create_insight, latest_insight
 from app.jobs.progress import update_job
 from app.jobs.service import create_job
-from app.models.audit import Audit
 from app.models.client import Client
 from app.models.competitor import MAX_COMPETITORS, Competitor, CompetitorAnalysis
 from app.models.job import Job
@@ -272,43 +273,36 @@ async def gap(
     """Topics the competitors cover and the client does not, from the client's latest website
     audit and each competitor's latest finished analysis."""
     await _client_or_404(db, current, client_id)
-    audit = await db.scalar(
-        select(Audit)
-        .where(
-            Audit.client_id == client_id, Audit.tenant_id == current.tenant_id,
-            Audit.type == "website", Audit.status == "succeeded",
-        )
-        .order_by(Audit.created_at.desc(), Audit.id.desc())
-        .limit(1)
+    try:
+        return (await load_gap(db, current.tenant_id, client_id)).gap
+    except GapNotReady as exc:
+        raise ProblemException(409, "Conflict", str(exc)) from exc
+
+
+@router.post(
+    "/clients/{client_id}/competitors/insights",
+    response_model=InsightOut,
+    status_code=201,
+    dependencies=[rate_limit("insights.generate", user=10, tenant=30)],
+)
+async def generate_competitor_insights(
+    client_id: UUID, request: Request, current: Annotated[CurrentUser, WRITER], db: DB
+) -> InsightOut:
+    await _client_or_404(db, current, client_id)
+    try:
+        data = await load_gap(db, current.tenant_id, client_id)
+    except GapNotReady as exc:
+        raise ProblemException(409, "Conflict", str(exc)) from exc
+    facts = {"gap": data.gap, "competitors": [brief(n, s) for n, s in data.analysed]}
+    return await create_insight(
+        db, request, current, client_id=client_id, kind="competitors", subject_id=None,
+        facts=facts,
     )
-    if audit is None:
-        raise ProblemException(409, "Conflict", "Run a website audit for this client first.")
-    competitors = list(
-        await db.scalars(
-            select(Competitor)
-            .where(Competitor.client_id == client_id, Competitor.tenant_id == current.tenant_id)
-            .order_by(Competitor.created_at, Competitor.id)
-        )
-    )
-    analysed: list[tuple[str, dict[str, Any]]] = []
-    for c in competitors:
-        summary = await db.scalar(
-            select(CompetitorAnalysis.summary)
-            .where(
-                CompetitorAnalysis.competitor_id == c.id,
-                CompetitorAnalysis.tenant_id == current.tenant_id,
-                CompetitorAnalysis.status == "succeeded",
-            )
-            .order_by(CompetitorAnalysis.created_at.desc(), CompetitorAnalysis.id.desc())
-            .limit(1)
-        )
-        if summary:
-            analysed.append((c.name, summary))
-    if not analysed:
-        raise ProblemException(409, "Conflict", "Analyse at least one competitor first.")
-    docs = client_docs(audit.raw)
-    if not docs:
-        raise ProblemException(
-            409, "Conflict", "Run a new website audit: the last one has no page text to compare."
-        )
-    return gap_analysis(docs, analysed)
+
+
+@router.get("/clients/{client_id}/competitors/insights", response_model=InsightOut | None)
+async def latest_competitor_insights(
+    client_id: UUID, current: Annotated[CurrentUser, Depends(get_current_user)], db: DB
+) -> InsightOut | None:
+    await _client_or_404(db, current, client_id)
+    return await latest_insight(db, current.tenant_id, client_id, "competitors", None)

@@ -14,12 +14,15 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.auth.dependencies import CurrentUser, get_current_user, require_role
 from app.core.audit import log_audit
 from app.core.errors import ProblemException
+from app.core.rate_limit import rate_limit
 from app.core.request import client_ip
 from app.db.session import get_db
+from app.insights.service import InsightOut, create_insight, latest_insight
 from app.models.client import Client
 from app.models.social import PLATFORMS, SocialAccount, SocialDaily, SocialPost
+from app.rag.audit_docs import refresh_audit_document
 from app.social.importer import POST_COUNTS, ImportFileError, parse_export, template
-from app.social.metrics import compute_metrics
+from app.social.service import load_metrics
 
 router = APIRouter(tags=["social"])
 DB = Annotated[AsyncSession, Depends(get_db)]
@@ -203,6 +206,7 @@ async def import_export(
     )
     await db.commit()
     out.committed = True
+    await refresh_audit_document(db, current.tenant_id, account.client_id)
     return out
 
 
@@ -215,21 +219,31 @@ async def account_metrics(
     account_id: UUID, current: Annotated[CurrentUser, Depends(get_current_user)], db: DB
 ) -> dict[str, Any]:
     account = await _account_or_404(db, current, account_id)
-    cols = (*POST_COUNTS, "ref", "posted_at", "title", "format")
-    posts = [
-        {c: getattr(p, c) for c in cols}
-        for p in await db.scalars(
-            select(SocialPost).where(
-                SocialPost.account_id == account.id, SocialPost.tenant_id == current.tenant_id
-            )
-        )
-    ]
-    daily = [
-        {c: getattr(d, c) for c in ("day", "followers", "reach", "impressions")}
-        for d in await db.scalars(
-            select(SocialDaily).where(
-                SocialDaily.account_id == account.id, SocialDaily.tenant_id == current.tenant_id
-            )
-        )
-    ]
-    return {"platform": account.platform, "handle": account.handle, **compute_metrics(posts, daily)}
+    return await load_metrics(db, current.tenant_id, account)
+
+
+@router.post(
+    "/social-accounts/{account_id}/insights",
+    response_model=InsightOut,
+    status_code=201,
+    dependencies=[rate_limit("insights.generate", user=10, tenant=30)],
+)
+async def generate_account_insights(
+    account_id: UUID, request: Request, current: Annotated[CurrentUser, WRITER], db: DB
+) -> InsightOut:
+    account = await _account_or_404(db, current, account_id)
+    metrics = await load_metrics(db, current.tenant_id, account)
+    if metrics["posts"] == 0 and metrics["followers"] is None:
+        raise ProblemException(409, "Conflict", "Import an export for this account first.")
+    return await create_insight(
+        db, request, current, client_id=account.client_id, kind="social",
+        subject_id=account.id, facts=metrics,
+    )
+
+
+@router.get("/social-accounts/{account_id}/insights", response_model=InsightOut | None)
+async def latest_account_insights(
+    account_id: UUID, current: Annotated[CurrentUser, Depends(get_current_user)], db: DB
+) -> InsightOut | None:
+    account = await _account_or_404(db, current, account_id)
+    return await latest_insight(db, current.tenant_id, account.client_id, "social", account.id)
