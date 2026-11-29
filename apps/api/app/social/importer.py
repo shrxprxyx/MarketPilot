@@ -11,6 +11,7 @@ from typing import Any
 
 MAX_CHARS = 2_000_000
 MAX_ROWS = 5000
+MAX_COUNT = 2_147_483_647  # the largest value the integer columns can hold
 POST_COUNTS = ("impressions", "reach", "likes", "comments", "shares", "clicks")
 
 # canonical field -> accepted column names (normalised: lower case, underscores). The first
@@ -137,10 +138,12 @@ def _count(value: Any, name: str, *, blank: int | None) -> int | None:
         return blank
     try:
         number = int(float(str(value).replace(",", "").strip()))
-    except ValueError:
+    except (ValueError, OverflowError):  # OverflowError: "1e999" is infinity
         raise ValueError(f"{name} must be a number.") from None
     if number < 0:
         raise ValueError(f"{name} cannot be negative.")
+    if number > MAX_COUNT:
+        raise ValueError(f"{name} is too large.")
     return number
 
 
