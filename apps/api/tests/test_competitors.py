@@ -383,3 +383,36 @@ def test_members_read_but_cannot_change_and_tenants_are_isolated(
     assert _add(other_token, cid).status_code == 404
     assert _analyse(other_token, competitor).status_code == 404
     assert client.delete(one, headers=_auth(other_token)).status_code == 404
+
+
+def test_simultaneous_adds_cannot_exceed_the_limit(admin_token: str, cid: str) -> None:
+    from concurrent.futures import ThreadPoolExecutor
+
+    def add(n: int) -> int:
+        with TestClient(app, raise_server_exceptions=False) as own:  # one client per thread
+            return own.post(
+                f"/api/v1/clients/{cid}/competitors",
+                json={"name": f"R{n}", "url": f"https://rival{n}.test"},
+                headers=_auth(admin_token),
+            ).status_code
+
+    with ThreadPoolExecutor(max_workers=10) as pool:
+        codes = list(pool.map(add, range(10)))
+    assert sorted(codes) == [201] * 5 + [409] * 5
+    assert len(_listed(admin_token, cid)) == 5
+
+
+def test_the_same_address_written_differently_is_one_competitor(
+    admin_token: str, cid: str
+) -> None:
+    first = _add(admin_token, cid, url="https://Rival.test")
+    assert first.status_code == 201 and first.json()["url"] == "https://rival.test/"
+    for same in ("https://rival.test/", "HTTPS://RIVAL.TEST:443/", "https://rival.test/#team"):
+        assert _add(admin_token, cid, url=same).status_code == 409, same
+    other_page = _add(admin_token, cid, url="https://rival.test/blog", name="Blog")
+    assert other_page.status_code == 201  # a different path is a different address
+
+
+@pytest.mark.parametrize("url", ["https://", "http:///path", "https://:80"])
+def test_an_address_without_a_host_is_refused(admin_token: str, cid: str, url: str) -> None:
+    assert _add(admin_token, cid, url=url).status_code == 422

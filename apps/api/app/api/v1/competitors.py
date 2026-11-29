@@ -3,6 +3,7 @@ can read it. The analysis itself runs in the worker and reports through a job.""
 import logging
 from datetime import datetime
 from typing import Annotated, Any
+from urllib.parse import urlsplit
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Request
@@ -12,6 +13,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.v1.clients import _http_url
+from app.audit.crawler import normalize
 from app.audit.queue import enqueue_competitor_analysis
 from app.auth.dependencies import CurrentUser, get_current_user, require_role
 from app.competitors.analysis import brief
@@ -43,6 +45,14 @@ class CompetitorIn(BaseModel):
     url: str = Field(min_length=1, max_length=500)
 
     _check_url = field_validator("url")(_http_url)
+
+    @field_validator("url")
+    @classmethod
+    def _canonical(cls, v: str) -> str:
+        """The address as the crawler reads it, so spellings of one site cannot be added twice."""
+        if not urlsplit(v).hostname:
+            raise ValueError("Enter a full website address, such as https://competitor.com")
+        return normalize(v)
 
 
 class AnalysisOut(BaseModel):
@@ -99,6 +109,11 @@ async def add_competitor(
     client = await _client_or_404(db, current, client_id)
     if client.status == "archived":
         raise ProblemException(409, "Conflict", "Restore this client first.")
+    # Adds for one client run one after another, so two at once cannot both pass the limit.
+    # NO KEY UPDATE does not block the foreign-key checks of other writers.
+    await db.scalar(
+        select(Client.id).where(Client.id == client_id).with_for_update(key_share=True)
+    )
     count = await db.scalar(
         select(func.count()).select_from(Competitor).where(Competitor.client_id == client_id)
     )
