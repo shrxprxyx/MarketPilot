@@ -36,6 +36,15 @@ class Settings(BaseSettings):
     google_client_secret: str = ""
     google_redirect_uri: str = ""
 
+    # Outgoing email (password reset). With no SMTP host the message is logged instead.
+    # web_base_url is where links in those emails point.
+    smtp_host: str = ""
+    smtp_port: int = 587
+    smtp_user: str = ""
+    smtp_password: str = ""
+    smtp_from: str = "MarketPilot <no-reply@marketpilot.local>"
+    web_base_url: str = "http://localhost:3000"
+
     @property
     def cors_origins(self) -> list[str]:
         return [o.strip() for o in self.allowed_origins.split(",") if o.strip()]
