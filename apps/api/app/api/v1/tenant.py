@@ -1,10 +1,12 @@
 """Agency settings and white-label branding (FR-TEN-07, SRS §2.2: admin only to change;
 every member can read, since the app shell shows the agency name)."""
+import logging
 import re
 from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Request
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -15,8 +17,10 @@ from app.core.errors import ProblemException
 from app.core.request import client_ip
 from app.db.session import get_db
 from app.models.tenant import Tenant
+from app.tenant_data import build_export, delete_tenant
 
 router = APIRouter(prefix="/tenant", tags=["tenant"])
+logger = logging.getLogger(__name__)
 
 DB = Annotated[AsyncSession, Depends(get_db)]
 ADMIN = require_role("admin")
@@ -151,3 +155,52 @@ async def put_branding(
     )
     await db.commit()
     return _out(tenant)
+
+
+@router.get("/export")
+async def export_tenant(
+    request: Request, current: Annotated[CurrentUser, ADMIN], db: DB
+) -> JSONResponse:
+    """Downloads everything the agency owns as one JSON file (NFR-10)."""
+    tenant = await _get_tenant(db, current.tenant_id)
+    data = await build_export(db, tenant)
+    log_audit(
+        db,
+        tenant_id=current.tenant_id,
+        actor_id=current.user.id,
+        action="tenant.exported",
+        entity="tenant",
+        entity_id=tenant.id,
+        ip=client_ip(request),
+    )
+    await db.commit()
+    return JSONResponse(
+        data, headers={"Content-Disposition": f'attachment; filename="{tenant.slug}-export.json"'}
+    )
+
+
+class TenantDelete(BaseModel):
+    confirm_name: str
+
+
+@router.delete("", status_code=204)
+async def remove_tenant(
+    body: TenantDelete, request: Request, current: Annotated[CurrentUser, ADMIN], db: DB
+) -> None:
+    """Permanently deletes the agency and all its data (NFR-10). The admin must type the
+    agency name. The audit log goes with the agency, so the deletion is recorded in the
+    application log instead."""
+    tenant = await _get_tenant(db, current.tenant_id)
+    if body.confirm_name != tenant.name:
+        raise ProblemException(400, "Bad Request", "Type the agency name exactly to confirm.")
+    removed = await delete_tenant(db, tenant.id)
+    await db.commit()
+    logger.warning(
+        "tenant.deleted",
+        extra={
+            "tenant_id": str(tenant.id),
+            "actor_id": str(current.user.id),
+            "accounts_removed": removed,
+            "ip": client_ip(request),
+        },
+    )
