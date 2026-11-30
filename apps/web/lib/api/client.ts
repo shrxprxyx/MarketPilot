@@ -72,6 +72,15 @@ export async function signIn(
   useSession.getState().setSession(access_token, me);
 }
 
+/** The two password reset calls: no session involved, the API answers 204. */
+export async function passwordReset(
+  path: "forgot-password" | "reset-password",
+  body: object,
+): Promise<void> {
+  const res = await send(`/auth/${path}`, { method: "POST", body: JSON.stringify(body) });
+  await readJson<void>(res);
+}
+
 /** Moves the session to another agency the user belongs to (new token pair, cookie rotated). */
 export async function switchTenant(tenantId: string): Promise<void> {
   const { access_token } = await apiFetch<{ access_token: string }>(

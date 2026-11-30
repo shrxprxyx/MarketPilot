@@ -53,6 +53,12 @@ export function LoginForm() {
           error={errors.password?.message}
           {...register("password")}
         />
+        <Link
+          href="/forgot-password"
+          className="-mt-2 self-end text-sm text-muted-foreground underline underline-offset-4"
+        >
+          Forgot password?
+        </Link>
         <FormError message={error} />
         <Button type="submit" size="lg" className="h-11 w-full" disabled={isSubmitting}>
           {isSubmitting ? "Signing in…" : "Sign in"}
