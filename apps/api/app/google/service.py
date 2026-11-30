@@ -2,7 +2,7 @@
 encrypted tokens, refreshing an expired access token, noticing a rejected refresh token, and
 the last successful metrics kept for when Google cannot be reached."""
 import json
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
 from uuid import UUID
 
@@ -23,7 +23,7 @@ INDEX_REFRESH_AFTER = timedelta(hours=6)
 
 
 def _now() -> datetime:
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 
 # --- OAuth state: a short-lived signed token, because Google's redirect carries no login -------

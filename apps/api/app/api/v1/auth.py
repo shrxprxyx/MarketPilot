@@ -2,7 +2,7 @@ import hashlib
 import logging
 import re
 import secrets
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from typing import Annotated
 from uuid import UUID
 
@@ -245,7 +245,7 @@ async def refresh(body: RefreshIn, db: DB) -> TokenOut:
     )
 
     if rt and rt.revoked and rt.replaced_by is not None:
-        if datetime.now(timezone.utc) - rt.updated_at > REUSE_GRACE:
+        if datetime.now(UTC) - rt.updated_at > REUSE_GRACE:
             # A long-rotated token was presented again: treat the chain as stolen.
             await _revoke_chain(db, rt)
             await db.commit()
@@ -254,7 +254,7 @@ async def refresh(body: RefreshIn, db: DB) -> TokenOut:
         # session survives and the chain stays a single line.
         rt = await _chain_tail(db, rt)
 
-    if not rt or rt.revoked or rt.expires_at < datetime.now(timezone.utc):
+    if not rt or rt.revoked or rt.expires_at < datetime.now(UTC):
         raise ProblemException(401, "Unauthorized", "Invalid or expired refresh token.")
 
     owner = await db.get(User, rt.user_id)
@@ -353,7 +353,7 @@ async def accept_invite(body: AcceptInviteIn, request: Request, db: DB) -> Token
     await set_rls_context(db, invite_token_hash=token_hash)
 
     invite = await db.scalar(select(Invite).where(Invite.token_hash == token_hash))
-    if not invite or invite.status != "pending" or invite.expires_at < datetime.now(timezone.utc):
+    if not invite or invite.status != "pending" or invite.expires_at < datetime.now(UTC):
         raise ProblemException(401, "Unauthorized", "Invalid or expired invite.")
 
     tenant_id = invite.tenant_id
@@ -470,7 +470,7 @@ async def forgot_password(body: ForgotPasswordIn, request: Request, db: DB) -> N
         PasswordResetToken(
             user_id=user.id,
             token_hash=hashlib.sha256(raw.encode()).hexdigest(),
-            expires_at=datetime.now(timezone.utc) + RESET_TOKEN_TTL,
+            expires_at=datetime.now(UTC) + RESET_TOKEN_TTL,
         )
     )
     await db.commit()
@@ -494,7 +494,7 @@ async def forgot_password(body: ForgotPasswordIn, request: Request, db: DB) -> N
 @router.post("/reset-password", status_code=204)
 async def reset_password(body: ResetPasswordIn, request: Request, db: DB) -> None:
     """Sets a new password from an emailed token, then signs the account out everywhere."""
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     # Claiming the token is one UPDATE, so two simultaneous requests cannot both succeed.
     user_id = await db.scalar(
         update(PasswordResetToken)

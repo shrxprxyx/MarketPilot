@@ -3,7 +3,7 @@ reporting progress to its job row so the UI can follow it over SSE (SRS §3.5).
 """
 import logging
 from collections import Counter
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from uuid import UUID
 
 from sqlalchemy import select
@@ -216,4 +216,4 @@ async def run_audit(
 
 
 def _now() -> datetime:
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)

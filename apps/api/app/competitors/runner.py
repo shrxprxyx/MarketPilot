@@ -1,7 +1,7 @@
 """Runs one competitor analysis as a background job (FR-AUD-11): a small crawl of the competitor's
 site, its page speed, then the deterministic analysis. Progress goes to the job row."""
 import logging
-from datetime import date, datetime, timezone
+from datetime import UTC, date, datetime
 from uuid import UUID
 
 from sqlalchemy import select
@@ -26,7 +26,7 @@ PAGESPEED_SHARE = (80, 95)
 
 
 def _now() -> datetime:
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 
 async def _set(db: AsyncSession, tenant_id: UUID, analysis_id: UUID, **values: object) -> bool:

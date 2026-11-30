@@ -1,5 +1,5 @@
 ﻿import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import jwt
@@ -17,7 +17,7 @@ def create_access_token(
     tenant_id: uuid.UUID,
     role: str,
 ) -> str:
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     payload = {
         "sub": str(user_id),
         "tenant_id": str(tenant_id),   # was "tenant" — must match what get_current_user reads
@@ -42,7 +42,7 @@ def make_refresh_token() -> str:
 
 
 def refresh_token_expiry() -> datetime:
-    return datetime.now(timezone.utc) + timedelta(days=REFRESH_TOKEN_EXPIRE_DAYS)
+    return datetime.now(UTC) + timedelta(days=REFRESH_TOKEN_EXPIRE_DAYS)
 
 
 def make_invite_token() -> str:
@@ -50,4 +50,4 @@ def make_invite_token() -> str:
 
 
 def invite_token_expiry() -> datetime:
-    return datetime.now(timezone.utc) + timedelta(days=INVITE_EXPIRE_DAYS)
+    return datetime.now(UTC) + timedelta(days=INVITE_EXPIRE_DAYS)

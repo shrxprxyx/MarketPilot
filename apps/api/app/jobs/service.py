@@ -1,6 +1,6 @@
 """Creating and cancelling jobs from the API side (SRS §3.5, §8)."""
 import re
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
 
@@ -87,7 +87,7 @@ async def cancel_job(db: AsyncSession, job: Job) -> Job:
         raise ProblemException(409, "Conflict", f"The job already {job.status}.")
     job.status = "cancelled"
     job.message = "Cancelled."
-    job.finished_at = datetime.now(timezone.utc)
+    job.finished_at = datetime.now(UTC)
     await db.commit()
     await publish(job)
     return job

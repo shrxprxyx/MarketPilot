@@ -2,7 +2,7 @@
 nothing touches the network: what is checked is what we send, what we store and what we show."""
 import asyncio
 import json
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
 from uuid import UUID
@@ -524,7 +524,7 @@ def test_an_expired_access_token_is_renewed_before_the_call(
     _connect(admin_token)
     _link(admin_token, cid, ga4_property="properties/123")
     asyncio.run(_tamper(
-        tenant_id, expires_at=(datetime.now(timezone.utc) - timedelta(minutes=5)).isoformat()
+        tenant_id, expires_at=(datetime.now(UTC) - timedelta(minutes=5)).isoformat()
     ))
     client.get(f"/api/v1/clients/{cid}/analytics", headers=_auth(admin_token))
     refresh = [c for c in google.calls if google.form(c).get("grant_type") == "refresh_token"
@@ -548,7 +548,7 @@ def test_a_rejected_refresh_token_marks_the_connection_and_the_page_keeps_old_nu
 
     google.refresh_rejected = True
     asyncio.run(_tamper(
-        tenant_id, expires_at=(datetime.now(timezone.utc) - timedelta(minutes=5)).isoformat()
+        tenant_id, expires_at=(datetime.now(UTC) - timedelta(minutes=5)).isoformat()
     ))
     out = client.get(url, headers=_auth(admin_token)).json()
     assert out["ga4"] == first["ga4"] and out["gsc"] == first["gsc"]  # last good numbers
@@ -697,7 +697,7 @@ async def _age_metrics(tenant_id: UUID, client_id: str, hours: int) -> None:
             select(GoogleLink).where(GoogleLink.client_id == UUID(client_id))
         )
         assert link is not None
-        link.fetched_at = datetime.now(timezone.utc) - timedelta(hours=hours)
+        link.fetched_at = datetime.now(UTC) - timedelta(hours=hours)
         await session.commit()
 
 

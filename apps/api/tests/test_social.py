@@ -1,7 +1,7 @@
 """Social accounts, export import with preview, and deterministic metrics (FR-AUD-09, 10)."""
 import asyncio
 import json
-from datetime import date, datetime, timezone
+from datetime import UTC, date, datetime
 from typing import Any
 from uuid import UUID
 
@@ -183,7 +183,7 @@ def _post(day: int, hour: int, fmt: str, **n: int) -> dict[str, Any]:
     base = {"impressions": 0, "reach": 0, "likes": 0, "comments": 0, "shares": 0, "clicks": 0}
     return {
         **base, **n, "ref": f"{day}-{hour}", "title": None, "format": fmt,
-        "posted_at": datetime(2026, 11, day, hour, tzinfo=timezone.utc),
+        "posted_at": datetime(2026, 11, day, hour, tzinfo=UTC),
     }
 
 

@@ -1,4 +1,4 @@
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Annotated, Literal
 
@@ -41,7 +41,7 @@ async def usage(
         "task": UsageLog.task_type,
         "model": UsageLog.model,
     }[group_by]
-    since = datetime.now(timezone.utc) - timedelta(days=days)
+    since = datetime.now(UTC) - timedelta(days=days)
     stmt: Select[tuple[object, int, int, int, Decimal, int]] = (
         select(
             group_col,

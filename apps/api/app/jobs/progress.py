@@ -7,7 +7,7 @@ client that misses an event still gets the current state from the row when it re
 """
 import json
 import logging
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
 
@@ -76,7 +76,7 @@ async def update_job(
     job = await _load(db, tenant_id, job_id)
     if job is None or job.status in TERMINAL_STATUSES:
         return job
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     if status is not None:
         job.status = status
         if status == "running" and job.started_at is None:

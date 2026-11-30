@@ -6,7 +6,7 @@ import io
 import json
 import re
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 MAX_CHARS = 2_000_000
@@ -169,7 +169,7 @@ def _datetime(value: Any, order: str) -> datetime:
                 continue
         else:
             raise ValueError(f"Cannot read the date '{text}'.") from None
-    return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
 
 
 def _count(value: Any, name: str, *, blank: int | None) -> int | None:

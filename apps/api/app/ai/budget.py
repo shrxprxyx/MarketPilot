@@ -2,7 +2,7 @@
 current calendar month (UTC), so it can never drift from the real usage rows. Unpriced
 calls (cost NULL) are counted separately and never added to spend."""
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from decimal import Decimal
 from uuid import UUID
 
@@ -23,8 +23,8 @@ class BudgetStatus:
 
 
 def month_start(now: datetime | None = None) -> datetime:
-    now = now or datetime.now(timezone.utc)
-    return datetime(now.year, now.month, 1, tzinfo=timezone.utc)
+    now = now or datetime.now(UTC)
+    return datetime(now.year, now.month, 1, tzinfo=UTC)
 
 
 async def _spend(db: AsyncSession, tenant_id: UUID) -> tuple[Decimal, int]:
@@ -47,7 +47,7 @@ async def get_budget_status(db: AsyncSession, tenant_id: UUID) -> BudgetStatus:
         hard_stop=bool(tenant and tenant.hard_stop),
         spent_usd=spent,
         unpriced_calls=unpriced,
-        month=datetime.now(timezone.utc).strftime("%Y-%m"),
+        month=datetime.now(UTC).strftime("%Y-%m"),
     )
 
 

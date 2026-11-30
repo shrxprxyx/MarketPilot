@@ -7,7 +7,7 @@ never leaks between tests.
 import asyncio
 import itertools
 import json
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Any
 from uuid import UUID
@@ -156,7 +156,7 @@ def _seed(tenant_id: UUID, cost: str | None, when: datetime | None = None) -> No
                     tokens_out=1,
                     cost_usd=None if cost is None else Decimal(cost),
                     latency_ms=1,
-                    created_at=when or datetime.now(timezone.utc),
+                    created_at=when or datetime.now(UTC),
                 )
             )
             await session.commit()
@@ -214,7 +214,7 @@ def test_put_and_get_budget_roundtrip() -> None:
     assert b["hard_stop"] is True
     assert Decimal(b["spent_usd"]) == Decimal("20.00")
     assert b["percent_used"] == 40
-    assert b["month"] == datetime.now(timezone.utc).strftime("%Y-%m")
+    assert b["month"] == datetime.now(UTC).strftime("%Y-%m")
 
 
 @pytest.mark.parametrize("amount", [0, -5])
@@ -245,7 +245,7 @@ def test_spend_counts_only_this_tenant_and_this_month() -> None:
     t = _tenant()
     other = _tenant()
     _seed(t.id, "3.00")
-    _seed(t.id, "100.00", when=datetime.now(timezone.utc) - timedelta(days=40))
+    _seed(t.id, "100.00", when=datetime.now(UTC) - timedelta(days=40))
     _seed(other.id, "50.00")
     assert Decimal(_budget(t.token).json()["spent_usd"]) == Decimal("3.00")
 

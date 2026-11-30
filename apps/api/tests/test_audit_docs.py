@@ -1,6 +1,6 @@
 """The client's audit results as an auto-managed RAG document (FR-AUD-14)."""
 import asyncio
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
 
@@ -100,7 +100,7 @@ async def _seed_audit(tenant_id: UUID, client_id: str) -> UUID:
         audit = Audit(
             tenant_id=tenant_id, client_id=UUID(client_id), type="website",
             url="https://acme.test", status="succeeded", score=80,
-            finished_at=datetime(2026, 11, 27, 10, tzinfo=timezone.utc),
+            finished_at=datetime(2026, 11, 27, 10, tzinfo=UTC),
             summary={
                 "categories": {"technical": 90, "on_page": 60},
                 "severity_counts": {"high": 1, "low": 2},
@@ -346,7 +346,7 @@ async def _seed_google(tenant_id: UUID, client_id: str, metrics: dict[str, Any] 
         session.add(GoogleLink(
             tenant_id=tenant_id, client_id=UUID(client_id), ga4_property="properties/1",
             metrics=metrics,
-            fetched_at=datetime(2026, 11, 29, 9, tzinfo=timezone.utc) if metrics else None,
+            fetched_at=datetime(2026, 11, 29, 9, tzinfo=UTC) if metrics else None,
         ))
         await session.commit()
 

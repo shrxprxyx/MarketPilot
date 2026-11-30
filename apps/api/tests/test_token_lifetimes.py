@@ -1,6 +1,6 @@
 """Token lifetimes and claims (SRS §6, FR-AUTH-02)."""
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 from app.auth.jwt import create_access_token, decode_access_token, refresh_token_expiry
 
@@ -15,5 +15,5 @@ def test_access_token_lasts_15_minutes_and_carries_a_unique_jti() -> None:
 
 
 def test_refresh_token_lasts_7_days() -> None:
-    remaining = refresh_token_expiry() - datetime.now(timezone.utc)
+    remaining = refresh_token_expiry() - datetime.now(UTC)
     assert timedelta(days=7) - timedelta(minutes=1) < remaining <= timedelta(days=7)
