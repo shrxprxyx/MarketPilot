@@ -1,5 +1,7 @@
 """Strategy endpoints (FR-STR-01/04/07, FR-RAG-05). Admins and managers generate
 (§2.2); every role can read."""
+
+import logging
 from datetime import datetime
 from decimal import Decimal
 from typing import Annotated, Any
@@ -8,6 +10,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, Query, Request
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select, tuple_
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ai.gateway import BudgetExceededError, GatewayError, NoRouteError, UnpricedModelError
@@ -22,8 +25,11 @@ from app.db.session import get_db
 from app.jobs.service import validate_idempotency_key
 from app.models.client import Client
 from app.models.strategy import Strategy
+from app.rag.queue import enqueue_ingest
+from app.strategy.approval import approve_strategy
 from app.strategy.generator import generate_strategy
 
+logger = logging.getLogger(__name__)
 router = APIRouter(tags=["strategies"])
 
 DB = Annotated[AsyncSession, Depends(get_db)]
@@ -52,6 +58,8 @@ class StrategyOut(BaseModel):
     tokens_out: int
     cost_usd: Decimal | None
     created_at: datetime
+    approved_by: UUID | None
+    approved_at: datetime | None
 
 
 class StrategyListOut(BaseModel):
@@ -156,6 +164,7 @@ async def list_strategies(
     db: DB,
     limit: Annotated[int, Query(ge=1, le=100)] = 50,
     cursor: str | None = None,
+    status: Annotated[str | None, Query(pattern="^(draft|approved|superseded)$")] = None,
 ) -> StrategyListOut:
     """Newest month first, then newest version. The cursor is the last strategy returned."""
     await _client_or_404(db, current, client_id)
@@ -165,6 +174,8 @@ async def list_strategies(
         .order_by(Strategy.month.desc(), Strategy.version.desc())
         .limit(limit + 1)
     )
+    if status:
+        stmt = stmt.where(Strategy.status == status)
     if cursor:
         try:
             _, last_id = decode_cursor(cursor)
@@ -195,3 +206,50 @@ async def get_strategy(
     strategy_id: UUID, current: Annotated[CurrentUser, Depends(get_current_user)], db: DB
 ) -> Strategy:
     return await _strategy_or_404(db, current, strategy_id)
+
+
+@router.post("/strategies/{strategy_id}/approve", response_model=StrategyOut)
+async def approve(
+    strategy_id: UUID,
+    request: Request,
+    current: Annotated[CurrentUser, WRITER],
+    db: DB,
+) -> StrategyOut:
+    """Approve a version; the month's previously approved version is superseded.
+    Approving the approved version again changes nothing."""
+    strategy = await _strategy_or_404(db, current, strategy_id)
+    try:
+        doc_id = await approve_strategy(
+            db, tenant_id=current.tenant_id, user_id=current.user.id, strategy=strategy
+        )
+        if doc_id is not None:
+            log_audit(
+                db,
+                tenant_id=current.tenant_id,
+                actor_id=current.user.id,
+                action="strategy.approved",
+                entity="strategy",
+                entity_id=strategy.id,
+                meta={
+                    "client_id": str(strategy.client_id),
+                    "month": strategy.month,
+                    "version": strategy.version,
+                },
+                ip=client_ip(request),
+            )
+        await db.flush()
+    except IntegrityError as exc:  # the one-approved index caught a race we lost
+        await db.rollback()
+        raise ProblemException(
+            409, "Conflict", "Another version was approved at the same time. Try again."
+        ) from exc
+    await db.refresh(strategy)
+    out = StrategyOut.model_validate(strategy)
+    await db.commit()
+    if doc_id is not None:
+        try:
+            enqueue_ingest(current.tenant_id, doc_id)
+        except Exception:
+            # A broken queue must never fail an approval; the document stays "pending".
+            logger.exception("Could not queue strategy indexing")
+    return out

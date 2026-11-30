@@ -1,5 +1,6 @@
 """Knowledge base endpoints (FR-RAG-01, 03, 04). Admins and managers manage
 documents (§2.2); every role can list and search them."""
+
 import hashlib
 import logging
 from typing import Annotated, Any, Literal
@@ -24,7 +25,7 @@ from app.jobs.service import create_job, replay_or_none, validate_idempotency_ke
 from app.models.client import Client
 from app.models.document import Document
 from app.models.job import Job
-from app.rag.auto_docs import AUTO_SOURCE_TYPES, BRAND_PROFILE_TYPE
+from app.rag.auto_docs import BRAND_PROFILE_TYPE, STRATEGY_TYPE_PREFIX, is_auto_source_type
 from app.rag.extract import (
     MAX_UPLOAD_BYTES,
     ExtractionError,
@@ -286,12 +287,14 @@ async def delete_document(
 ) -> None:
     """Chunks go with the document (FK cascade)."""
     doc = await _document_or_404(db, current, document_id)
-    if doc.source_type in AUTO_SOURCE_TYPES:
+    if is_auto_source_type(doc.source_type):
         raise ProblemException(
             409,
             "Conflict",
             "This document is managed automatically from the Brand profile tab."
             if doc.source_type == BRAND_PROFILE_TYPE
+            else "This document is managed automatically from the client's approved strategy."
+            if doc.source_type.startswith(STRATEGY_TYPE_PREFIX)
             else "This document is managed automatically from the client's audits.",
         )
     log_audit(

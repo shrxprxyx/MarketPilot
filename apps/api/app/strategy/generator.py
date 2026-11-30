@@ -1,5 +1,6 @@
 """Strategy generation (FR-STR-01/04/07, FR-RAG-05). Prompt order follows SRS §10.2:
 system rules, brand profile, facts, retrieved chunks in delimited blocks, schema."""
+
 import html
 import json
 import re
@@ -13,7 +14,12 @@ from app.ai.providers import Message
 from app.models.brand_profile import BrandProfile
 from app.models.client import Client
 from app.models.strategy import Strategy
-from app.rag.auto_docs import BRAND_PROFILE_TYPE, field_line, render_brand_profile
+from app.rag.auto_docs import (
+    BRAND_PROFILE_TYPE,
+    field_line,
+    render_brand_profile,
+    strategy_source_type,
+)
 from app.rag.retrieval import RetrievedChunk, search_chunks
 from app.strategy.grounding import warnings_for
 from app.strategy.schemas import StrategyPlan
@@ -89,7 +95,9 @@ async def prepare_prompt(
         k=8,
         # The prompt already carries the brand profile verbatim; indexing it as well
         # would repeat it and list it as a "source".
-        exclude_source_types=(BRAND_PROFILE_TYPE,),
+        # The same month's approved strategy is excluded too, or a regeneration would
+        # quote the earlier plan back to itself (FR-RAG-02).
+        exclude_source_types=(BRAND_PROFILE_TYPE, strategy_source_type(month)),
     )
     return build_messages(client, profile, chunks, month), chunks
 

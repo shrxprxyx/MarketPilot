@@ -16,6 +16,16 @@ BRAND_PROFILE_TITLE = "Brand profile"
 # Types the user cannot delete (they are managed from elsewhere in the app).
 AUDIT_SUMMARY_TYPE = "audit_summary"
 AUTO_SOURCE_TYPES = frozenset({BRAND_PROFILE_TYPE, AUDIT_SUMMARY_TYPE})
+# One document per client and month for the approved strategy: "strategy:2026-12".
+STRATEGY_TYPE_PREFIX = "strategy:"
+
+
+def strategy_source_type(month: str) -> str:
+    return f"{STRATEGY_TYPE_PREFIX}{month}"
+
+
+def is_auto_source_type(source_type: str) -> bool:
+    return source_type in AUTO_SOURCE_TYPES or source_type.startswith(STRATEGY_TYPE_PREFIX)
 
 
 def field_line(label: str, value: Any) -> str:
