@@ -16,6 +16,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ai.budget import hard_stop_active, hard_stop_reached
+from app.ai.demo import DemoLimitError, demo_enabled, demo_route, take_demo_call
 from app.ai.providers import ADAPTERS, Completion, Message, ProviderError, TransientProviderError
 from app.core.crypto import decrypt_secret
 from app.models.ai_connection import AIConnection
@@ -77,6 +78,7 @@ class GatewayResult:
 class _Target:
     connection: AIConnection
     model: str
+    demo: bool = False  # the shared demo model (FR-BYOM-08), not the agency's own connection
 
 
 async def _price(db: AsyncSession, provider: str, model: str) -> tuple[Decimal, Decimal] | None:
@@ -103,6 +105,9 @@ async def _targets(
         )
     )
     if route is None:
+        if demo_enabled():
+            demo, connection = demo_route(tenant_id, task)
+            return demo, [_Target(connection, demo.model, demo=True)]
         raise NoRouteError(f"No model route is configured for task '{task}'.")
 
     async def _conn(conn_id: UUID) -> AIConnection | None:
@@ -259,6 +264,11 @@ async def complete(
             "Monthly AI budget reached. An admin can raise it in AI models."
         )
     route, targets = await _targets(db, tenant_id, task)
+    if any(t.demo for t in targets):
+        try:
+            await take_demo_call(tenant_id)
+        except DemoLimitError as exc:
+            raise GatewayError(str(exc)) from None
     if await hard_stop_active(db, tenant_id):
         # Unpriced calls are never added to spend, so they would bypass the hard stop.
         targets = [
@@ -284,7 +294,7 @@ async def complete(
             ),
             GATEWAY_DEADLINE_SECONDS,
         )
-    except asyncio.TimeoutError:
+    except TimeoutError:
         raise GatewayError(
             "The model did not answer in time. Try again, or choose a faster model."
         ) from None

@@ -45,6 +45,15 @@ class Settings(BaseSettings):
     smtp_from: str = "MarketPilot <no-reply@marketpilot.local>"
     web_base_url: str = "http://localhost:3000"
 
+    # Optional shared demo model (FR-BYOM-08). Off by default. When on, an agency with no route of
+    # its own for a task uses this key, up to demo_ai_daily_calls calls per agency per day.
+    demo_ai_enabled: bool = False
+    demo_ai_provider: str = "openai"
+    demo_ai_base_url: str = ""
+    demo_ai_api_key: str = ""
+    demo_ai_model: str = ""
+    demo_ai_daily_calls: int = 20
+
     @property
     def cors_origins(self) -> list[str]:
         return [o.strip() for o in self.allowed_origins.split(",") if o.strip()]
