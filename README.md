@@ -116,7 +116,7 @@ flowchart LR
 
 | Layer | Technology |
 | --- | --- |
-| API | Python 3.10, FastAPI, SQLAlchemy 2 (async), asyncpg, Alembic, Pydantic v2, PyJWT, argon2-cffi, cryptography (Fernet), httpx |
+| API | Python 3.12, FastAPI, SQLAlchemy 2 (async), asyncpg, Alembic, Pydantic v2, PyJWT, argon2-cffi, cryptography (Fernet), httpx |
 | Background jobs | Celery 5.5 with Redis as broker and result backend |
 | Data | PostgreSQL 16 with the pgvector extension (HNSW cosine index) and a generated `tsvector` column (GIN index) |
 | Retrieval | fastembed (`BAAI/bge-small-en-v1.5`), pypdf, python-docx |
@@ -177,7 +177,7 @@ marketpilot/
 
 ## 4. Quick start
 
-Prerequisites: Docker, [uv](https://docs.astral.sh/uv/) (Python 3.10), Node 22 and pnpm 10.
+Prerequisites: Docker, [uv](https://docs.astral.sh/uv/) (Python 3.12), Node 22 and pnpm 10.
 
 ```bash
 cp .env.example .env            # then set JWT_SECRET and FERNET_KEYS (command is in the file)
@@ -927,7 +927,7 @@ pull request:
 
 ```mermaid
 flowchart LR
-    push(["push or pull request"]) --> api["api job<br/>ruff, mypy, migrations,<br/>drift check, pytest with coverage,<br/>pip-audit (advisory)"]
+    push(["push or pull request"]) --> api["api job<br/>ruff, mypy, migrations,<br/>drift check, pytest with coverage,<br/>pip-audit"]
     push --> web["web job<br/>pnpm audit, eslint, typegen,<br/>tsc, vitest, build"]
     api --> e2e["e2e job<br/>needs api and web:<br/>build, warm embedding model,<br/>start API, worker and web,<br/>Playwright"]
     web --> e2e
@@ -1037,15 +1037,12 @@ flowchart LR
 
 **Known gaps in what exists**
 
-- Not built: password reset, notifications, and tenant data export and deletion.
+- Not built: notifications.
 - While the Google Cloud app is in Testing mode, Google expires refresh tokens after about 7
   days; the Analytics tab then asks an admin to reconnect and keeps showing the last numbers.
 - Automatic brand profile indexing does not create a job, so that document is polled. Strategy
   generation is not a job, so it has no progress stream.
 - Rate limits allow requests when Redis is unreachable, by design.
-- The project runs on Python 3.10, and the fixed versions of three transitive dependencies
-  (`pillow`, `dnspython`, `filelock`) need 3.11 or newer, so CI reports their advisories without
-  failing.
 - Knowledge currently auto-indexes the brand profile only; audit summaries and approved
   content or strategies will use the same helper (`rag.auto_docs.sync_auto_document`) when those
   features arrive.

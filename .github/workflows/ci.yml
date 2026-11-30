@@ -69,10 +69,7 @@ jobs:
       - name: Test (with coverage gate)
         run: uv run pytest -q --cov=app --cov-report=term-missing
 
-      # Advisory for now: the remaining findings (pillow, dnspython, filelock) are fixed only
-      # in releases that need Python 3.11+, and this project is still pinned to 3.10.
       - name: Dependency audit (pip-audit)
-        continue-on-error: true
         run: |
           uv export --no-hashes --no-emit-project --no-dev -o "$RUNNER_TEMP/requirements.txt"
           uv run pip-audit -r "$RUNNER_TEMP/requirements.txt" --no-deps --disable-pip
