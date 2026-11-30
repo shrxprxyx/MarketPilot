@@ -42,3 +42,22 @@ async def record_login_failure(email: str, ip: str) -> None:
 async def clear_login_attempts(email: str, ip: str) -> None:
     r = get_redis()
     await r.delete(_attempts_key(email, ip), _lockout_key(email, ip))
+
+
+
+RESET_MAX_REQUESTS = 3
+RESET_WINDOW_SECONDS = 15 * 60
+
+
+async def enforce_reset_request_limit(email: str, ip: str) -> None:
+    """At most 3 reset emails per 15 minutes per email+IP, so the form cannot be used to
+    flood someone's inbox. Counts every request, whether or not the account exists."""
+    r = get_redis()
+    key = f"reset_requests:{email}:{ip}"
+    count = await r.incr(key)
+    if count == 1:
+        await r.expire(key, RESET_WINDOW_SECONDS)
+    if count > RESET_MAX_REQUESTS:
+        raise ProblemException(
+            429, "Too Many Requests", "Too many reset requests. Try again in a few minutes."
+        )

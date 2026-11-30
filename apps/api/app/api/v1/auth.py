@@ -8,7 +8,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, Field, field_validator
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.dependencies import CurrentUser, get_current_user
@@ -21,18 +21,22 @@ from app.auth.password import hash_password, verify_password
 from app.auth.rate_limit import (
     clear_login_attempts,
     enforce_login_rate_limit,
+    enforce_reset_request_limit,
     record_login_failure,
 )
 from app.auth.stream_ticket import TTL_SECONDS, issue_ticket
+from app.config import settings
 from app.core.audit import log_audit
 from app.core.email import NormalizedEmail
 from app.core.errors import ProblemException
+from app.core.mailer import send_email
 from app.core.rate_limit import rate_limit
 from app.core.request import client_ip
 from app.db.rls import set_rls_context
 from app.db.session import get_db
 from app.models.invite import Invite
 from app.models.membership import Membership
+from app.models.password_reset import PasswordResetToken
 from app.models.refresh_token import RefreshToken
 from app.models.tenant import Tenant
 from app.models.user import User
@@ -431,6 +435,108 @@ async def logout(body: RefreshIn, request: Request, db: DB) -> None:
                 ip=client_ip(request),
             )
         await db.commit()
+
+
+RESET_TOKEN_TTL = timedelta(hours=1)
+
+
+class ForgotPasswordIn(BaseModel):
+    email: NormalizedEmail
+
+
+class ResetPasswordIn(BaseModel):
+    token: str
+    password: str = Field(min_length=10)
+
+
+@router.post("/forgot-password", status_code=204)
+async def forgot_password(body: ForgotPasswordIn, request: Request, db: DB) -> None:
+    """Emails a single-use reset link (FR-AUTH-06). Answers 204 whether or not the account
+    exists, so the form cannot be used to find out who is registered."""
+    await enforce_reset_request_limit(body.email, client_ip(request))
+
+    user = await db.scalar(select(User).where(func.lower(User.email) == body.email))
+    if not user or not user.is_active:
+        return
+
+    # One live link per account: a new request replaces any earlier unused one.
+    await db.execute(
+        delete(PasswordResetToken).where(
+            PasswordResetToken.user_id == user.id, PasswordResetToken.used_at.is_(None)
+        )
+    )
+    raw = secrets.token_urlsafe(32)
+    db.add(
+        PasswordResetToken(
+            user_id=user.id,
+            token_hash=hashlib.sha256(raw.encode()).hexdigest(),
+            expires_at=datetime.now(timezone.utc) + RESET_TOKEN_TTL,
+        )
+    )
+    await db.commit()
+
+    link = f"{settings.web_base_url.rstrip('/')}/reset-password?token={raw}"
+    await send_email(
+        user.email,
+        "Reset your MarketPilot password",
+        "\n".join(
+            [
+                "Use this link to choose a new password. It works once and expires in 1 hour.",
+                "",
+                link,
+                "",
+                "If you did not ask for this, you can ignore this email.",
+            ]
+        ),
+    )
+
+
+@router.post("/reset-password", status_code=204)
+async def reset_password(body: ResetPasswordIn, request: Request, db: DB) -> None:
+    """Sets a new password from an emailed token, then signs the account out everywhere."""
+    now = datetime.now(timezone.utc)
+    # Claiming the token is one UPDATE, so two simultaneous requests cannot both succeed.
+    user_id = await db.scalar(
+        update(PasswordResetToken)
+        .where(
+            PasswordResetToken.token_hash == hashlib.sha256(body.token.encode()).hexdigest(),
+            PasswordResetToken.used_at.is_(None),
+            PasswordResetToken.expires_at > now,
+        )
+        .values(used_at=now)
+        .returning(PasswordResetToken.user_id)
+    )
+    if user_id is None:
+        raise ProblemException(400, "Bad Request", "This reset link is invalid or has expired.")
+
+    user = await db.get(User, user_id)
+    if user is None or not user.is_active:
+        raise ProblemException(400, "Bad Request", "This reset link is invalid or has expired.")
+    user.hashed_password = hash_password(body.password)
+    await db.execute(
+        update(RefreshToken)
+        .where(RefreshToken.user_id == user_id, RefreshToken.revoked.is_(False))
+        .values(revoked=True)
+    )
+
+    # audit_log is per tenant, so record the reset in each agency the user belongs to.
+    await set_rls_context(db, user_id=user_id)
+    tenant_ids = (
+        await db.scalars(select(Membership.tenant_id).where(Membership.user_id == user_id))
+    ).all()
+    ip = client_ip(request)
+    for tenant_id in tenant_ids:
+        await set_rls_context(db, tenant_id=tenant_id, user_id=user_id)
+        log_audit(
+            db,
+            tenant_id=tenant_id,
+            actor_id=user_id,
+            action="password_reset",
+            entity="user",
+            entity_id=user_id,
+            ip=ip,
+        )
+    await db.commit()
 
 
 class StreamTicketOut(BaseModel):
