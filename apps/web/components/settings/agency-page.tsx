@@ -6,6 +6,7 @@ import { useForm, useWatch } from "react-hook-form";
 import { toast } from "sonner";
 import { z } from "zod";
 import { Field, FormError } from "@/components/auth/auth-card";
+import { DataSection } from "@/components/settings/data-section";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ApiError } from "@/lib/api/problem";
@@ -194,6 +195,7 @@ export function AgencyPage() {
             </div>
             <BrandingForm key={JSON.stringify(data.branding)} tenant={data} />
           </section>
+          <DataSection tenant={data} />
         </>
       )}
     </div>
