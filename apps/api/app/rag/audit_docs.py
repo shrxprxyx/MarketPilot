@@ -195,15 +195,20 @@ async def _insight_section(db: AsyncSession, tenant_id: UUID, client_id: UUID) -
     return "AI insights:\n" + "\n".join(lines) if lines else ""
 
 
+async def audit_sections(db: AsyncSession, tenant_id: UUID, client_id: UUID) -> dict[str, str]:
+    """Each source of results as text, named; "" for one the client has no data for."""
+    return {
+        "Website audit": await _website_section(db, tenant_id, client_id),
+        "Google data": await _google_section(db, tenant_id, client_id),
+        "Social media": await _social_section(db, tenant_id, client_id),
+        "Competitors": await _competitor_section(db, tenant_id, client_id),
+        "AI insights": await _insight_section(db, tenant_id, client_id),
+    }
+
+
 async def render_audit_document(db: AsyncSession, tenant_id: UUID, client_id: UUID) -> str:
     """"" when the client has no audit results at all (the document is then removed)."""
-    sections = [
-        await _website_section(db, tenant_id, client_id),
-        await _google_section(db, tenant_id, client_id),
-        await _social_section(db, tenant_id, client_id),
-        await _competitor_section(db, tenant_id, client_id),
-        await _insight_section(db, tenant_id, client_id),
-    ]
+    sections = (await audit_sections(db, tenant_id, client_id)).values()
     body = "\n\n".join(s for s in sections if s)
     return f"{TITLE}\n{body}" if body else ""
 

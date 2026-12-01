@@ -15,12 +15,14 @@ from app.models.brand_profile import BrandProfile
 from app.models.client import Client
 from app.models.strategy import Strategy
 from app.rag.auto_docs import (
+    AUDIT_SUMMARY_TYPE,
     BRAND_PROFILE_TYPE,
     field_line,
     render_brand_profile,
     strategy_source_type,
 )
 from app.rag.retrieval import RetrievedChunk, search_chunks
+from app.strategy.facts import collect_facts
 from app.strategy.grounding import warnings_for
 from app.strategy.schemas import StrategyPlan
 
@@ -48,12 +50,16 @@ def _untrusted(text: str) -> str:
 
 
 def build_messages(
-    client: Client, profile: BrandProfile | None, chunks: list[RetrievedChunk], month: str
+    client: Client,
+    profile: BrandProfile | None,
+    chunks: list[RetrievedChunk],
+    month: str,
+    facts: str = "",
 ) -> list[Message]:
     brand = "Brand profile: none provided.\n"
     if profile:
         brand = "Brand profile:\n" + render_brand_profile(profile)
-    facts = (
+    client_lines = (
         f"Client: {client.name}\n"
         + field_line("Industry", client.industry)
         + field_line("Goals", client.goals)
@@ -67,8 +73,16 @@ def build_messages(
         )
     else:
         sources = "(no knowledge documents available)"
+    # Audit results carry text from the client's site and from competitors, so they sit in
+    # a delimited block like the documents do (SRS 10.4).
+    data = (
+        "Computed client data (numbers from the audit, analytics, social and competitor "
+        f'tools):\n<source id="facts" title="Client data">\n{_untrusted(facts)}\n</source>\n\n'
+        if facts
+        else ""
+    )
     user = (
-        f"{brand}\n{facts}\nKnowledge sources:\n{sources}\n\n"
+        f"{brand}\n{client_lines}\n{data}Knowledge sources:\n{sources}\n\n"
         "Write the strategy as JSON matching this schema:\n"
         f"{json.dumps(StrategyPlan.model_json_schema())}"
     )
@@ -96,10 +110,16 @@ async def prepare_prompt(
         # The prompt already carries the brand profile verbatim; indexing it as well
         # would repeat it and list it as a "source".
         # The same month's approved strategy is excluded too, or a regeneration would
-        # quote the earlier plan back to itself (FR-RAG-02).
-        exclude_source_types=(BRAND_PROFILE_TYPE, strategy_source_type(month)),
+        # quote the earlier plan back to itself (FR-RAG-02). The audit summary is in the
+        # prompt as computed facts, so it is not retrieved a second time.
+        exclude_source_types=(
+            BRAND_PROFILE_TYPE,
+            AUDIT_SUMMARY_TYPE,
+            strategy_source_type(month),
+        ),
     )
-    return build_messages(client, profile, chunks, month), chunks
+    facts = await collect_facts(db, tenant_id, client.id)
+    return build_messages(client, profile, chunks, month, facts), chunks
 
 
 async def generate_strategy(
