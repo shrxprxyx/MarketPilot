@@ -85,7 +85,11 @@ const thisMonth = () => {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
 };
 
+// The month input defaults to the current month, and the fixtures assume it is before 2026-12.
+// Only Date is faked, so user-event and async waits keep running on real timers.
 beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date("2026-11-15T12:00:00Z"));
   setList([strategy()]);
   pending = false;
   budget = undefined;
@@ -93,6 +97,10 @@ beforeEach(() => {
   estimateArgs.length = 0;
   generate.mockReset();
   useSession.getState().clear();
+});
+
+afterEach(() => {
+  vi.useRealTimers();
 });
 
 describe("states", () => {
