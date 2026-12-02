@@ -4,6 +4,7 @@ system rules, brand profile, facts, retrieved chunks in delimited blocks, schema
 import html
 import json
 import re
+from collections.abc import Awaitable, Callable
 from uuid import UUID
 
 from sqlalchemy import func, select
@@ -27,6 +28,10 @@ from app.strategy.grounding import warnings_for
 from app.strategy.schemas import StrategyPlan
 
 EXCERPT_CHARS = 240
+
+# Called between stages with (percent, message). The job runner uses it to report progress
+# and to stop when the job was cancelled (SRS §3.5).
+Checkpoint = Callable[[int, str], Awaitable[None]]
 
 SYSTEM_RULES = (
     "You are a senior marketing strategist writing a monthly strategy for an agency client. "
@@ -123,37 +128,48 @@ async def prepare_prompt(
 
 
 async def generate_strategy(
-    db: AsyncSession, *, tenant_id: UUID, user_id: UUID, client: Client, month: str
+    db: AsyncSession,
+    *,
+    tenant_id: UUID,
+    user_id: UUID,
+    client: Client,
+    month: str,
+    checkpoint: Checkpoint | None = None,
 ) -> Strategy:
     """Raises gateway.GatewayError on failure; nothing is stored then."""
+    client_id = client.id  # a checkpoint commits, which expires ORM objects
     messages, chunks = await prepare_prompt(db, tenant_id=tenant_id, client=client, month=month)
+    if checkpoint:
+        await checkpoint(5, "Facts and sources ready")
     result = await gateway.complete(
         db,
         tenant_id=tenant_id,
         user_id=user_id,
         task="strategy",
-        client_id=client.id,
+        client_id=client_id,
         messages=messages,
         schema=StrategyPlan,
     )
     assert isinstance(result.parsed, StrategyPlan)
+    if checkpoint:
+        await checkpoint(40, "Plan written")
 
     # The version is assigned only now, under a row lock, so concurrent generations for
     # the same month queue briefly instead of colliding. NO KEY UPDATE does not conflict
     # with the usage row's FK lock, so two requests cannot deadlock each other.
     await db.scalar(
-        select(Client.id).where(Client.id == client.id).with_for_update(key_share=True)
+        select(Client.id).where(Client.id == client_id).with_for_update(key_share=True)
     )
     latest = await db.scalar(
         select(func.max(Strategy.version)).where(
-            Strategy.client_id == client.id, Strategy.month == month
+            Strategy.client_id == client_id, Strategy.month == month
         )
     )
     # Everything the model was shown except the output schema at the end of the prompt.
     shown = "\n".join(m["content"].split("Write the strategy as JSON")[0] for m in messages)
     strategy = Strategy(
         tenant_id=tenant_id,
-        client_id=client.id,
+        client_id=client_id,
         month=month,
         version=(latest or 0) + 1,
         plan=result.parsed.model_dump(),

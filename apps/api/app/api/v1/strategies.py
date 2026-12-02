@@ -1,6 +1,7 @@
 """Strategy endpoints (FR-STR-01/04/07, FR-RAG-05). Admins and managers generate
 (§2.2); every role can read."""
 
+import hashlib
 import logging
 from datetime import datetime
 from decimal import Decimal
@@ -13,32 +14,37 @@ from sqlalchemy import select, tuple_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.ai.gateway import BudgetExceededError, GatewayError, NoRouteError, UnpricedModelError
 from app.auth.dependencies import CurrentUser, get_current_user, require_role
-from app.core import idempotency
 from app.core.audit import log_audit
 from app.core.errors import ProblemException
 from app.core.pagination import decode_cursor, encode_cursor
 from app.core.rate_limit import rate_limit
 from app.core.request import client_ip
 from app.db.session import get_db
-from app.jobs.service import validate_idempotency_key
+from app.jobs.progress import update_job
+from app.jobs.service import create_job, replay_or_none, validate_idempotency_key
 from app.models.client import Client
+from app.models.job import Job
 from app.models.strategy import Strategy
 from app.rag.queue import enqueue_ingest
 from app.strategy.approval import approve_strategy
-from app.strategy.generator import generate_strategy
+from app.strategy.queue import enqueue_strategy
+from app.strategy.runner import STRATEGY_JOB
 
 logger = logging.getLogger(__name__)
 router = APIRouter(tags=["strategies"])
 
 DB = Annotated[AsyncSession, Depends(get_db)]
 WRITER = require_role("admin", "manager")
-IDEMPOTENCY_SCOPE = "strategy.generate"
 
 
 class GenerateIn(BaseModel):
     month: str = Field(pattern=r"^\d{4}-(0[1-9]|1[0-2])$")
+
+
+class GenerateStartedOut(BaseModel):
+    job_id: UUID
+    strategy_id: UUID | None  # set once the job has finished, so a replayed request can open it
 
 
 class StrategyOut(BaseModel):
@@ -87,8 +93,8 @@ async def _strategy_or_404(db: AsyncSession, current: CurrentUser, strategy_id: 
 
 @router.post(
     "/clients/{client_id}/strategies",
-    response_model=StrategyOut,
-    status_code=201,
+    response_model=GenerateStartedOut,
+    status_code=202,
     dependencies=[rate_limit("strategy.generate", user=10, tenant=30)],
 )
 async def create_strategy(
@@ -97,64 +103,58 @@ async def create_strategy(
     request: Request,
     current: Annotated[CurrentUser, WRITER],
     db: DB,
-) -> StrategyOut:
-    """Generate a new version. With an `Idempotency-Key` header, a retried request returns the
-    strategy the first one made instead of calling (and billing) the model again."""
-    key = validate_idempotency_key(request.headers.get("Idempotency-Key"))
+) -> GenerateStartedOut:
+    """Queue a new version. Follow it with `GET /jobs/{job_id}` or its SSE stream; the job's
+    `result_ref.strategy_id` is the new version. With an `Idempotency-Key` header, a retried
+    request returns the first job instead of calling (and billing) the model again."""
     client = await _client_or_404(db, current, client_id)
-    if key is None:
-        return await _generate(db, request, current, client, body.month)
-
-    fingerprint = f"{client_id}|{body.month}"
-    done = await idempotency.claim(IDEMPOTENCY_SCOPE, current.tenant_id, key, fingerprint)
-    if done is not None:
-        return StrategyOut.model_validate(await _strategy_or_404(db, current, done))
-    try:
-        out = await _generate(db, request, current, client, body.month)
-    except BaseException:  # includes cancellation: never leave the key reserved
-        await idempotency.release(IDEMPOTENCY_SCOPE, current.tenant_id, key)
-        raise
-    await idempotency.complete(IDEMPOTENCY_SCOPE, current.tenant_id, key, fingerprint, out.id)
-    return out
-
-
-async def _generate(
-    db: AsyncSession, request: Request, current: CurrentUser, client: Client, month: str
-) -> StrategyOut:
     if client.status == "archived":
         raise ProblemException(409, "Conflict", "Restore this client before generating.")
-    try:
-        strategy = await generate_strategy(
-            db,
-            tenant_id=current.tenant_id,
-            user_id=current.user.id,
-            client=client,
-            month=month,
-        )
-    except BudgetExceededError as exc:
-        raise ProblemException(402, "Payment Required", str(exc)) from exc
-    except UnpricedModelError as exc:
-        raise ProblemException(409, "Conflict", str(exc)) from exc
-    except NoRouteError as exc:
-        raise ProblemException(
-            409, "Conflict", "Set up a model for the strategy task in AI models."
-        ) from exc
-    except GatewayError as exc:
-        raise ProblemException(502, "Bad Gateway", str(exc)) from exc
+    key = validate_idempotency_key(request.headers.get("Idempotency-Key"))
+    request_hash = hashlib.sha256(f"strategy|{client_id}|{body.month}".encode()).hexdigest()
+    replay = await replay_or_none(
+        db, current.tenant_id, key, job_type=STRATEGY_JOB, request_hash=request_hash
+    )
+    if replay is not None:
+        return _started(replay)
+
+    job = await create_job(
+        db,
+        tenant_id=current.tenant_id,
+        job_type=STRATEGY_JOB,
+        created_by=current.user.id,
+        payload={"client_id": str(client_id), "month": body.month, "request_hash": request_hash},
+        idempotency_key=key,
+    )
     log_audit(
         db,
         tenant_id=current.tenant_id,
         actor_id=current.user.id,
-        action="strategy.generate",
-        entity="strategy",
-        entity_id=strategy.id,
-        meta={"client_id": str(client.id), "month": month, "version": strategy.version},
+        action="strategy.generation_started",
+        entity="client",
+        entity_id=client_id,
+        meta={"month": body.month, "job_id": str(job.id)},
         ip=client_ip(request),
     )
-    await db.refresh(strategy)  # server defaults (created_at); RLS context is gone after commit
-    out = StrategyOut.model_validate(strategy)
     await db.commit()
+    out = _started(job)
+    try:
+        enqueue_strategy(current.tenant_id, job.id)
+    except Exception:
+        logger.exception("Could not queue the strategy")
+        # A broken queue must not turn a saved job into a 500; the job shows as failed.
+        await update_job(
+            db, current.tenant_id, job.id, status="failed",
+            error="The strategy queue is unavailable. Try again.",
+            message="Could not start the strategy",
+        )
     return out
+
+
+def _started(job: Job) -> GenerateStartedOut:
+    ref = job.result_ref or {}
+    sid = ref.get("strategy_id")
+    return GenerateStartedOut(job_id=job.id, strategy_id=UUID(sid) if sid else None)
 
 
 @router.get("/clients/{client_id}/strategies", response_model=StrategyListOut)

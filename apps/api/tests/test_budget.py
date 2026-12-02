@@ -26,6 +26,7 @@ from app.main import app
 from app.models.membership import Membership
 from app.models.usage_log import UsageLog
 from app.models.user import User
+from tests.strategy_helpers import Generated, generate
 
 client = TestClient(app, raise_server_exceptions=False)
 _counter = itertools.count(1)
@@ -185,12 +186,8 @@ def _budget(token: str) -> Any:
     return client.get("/api/v1/ai/budget", headers=_auth(token))
 
 
-def _generate(t: Tenant) -> Any:
-    return client.post(
-        f"/api/v1/clients/{t.client_id}/strategies",
-        json={"month": "2026-12"},
-        headers=_auth(t.token),
-    )
+def _generate(t: Tenant) -> Generated:
+    return generate(client, t.token, str(t.client_id))
 
 
 # ---------- storage and status ----------
@@ -202,7 +199,7 @@ def test_no_budget_means_no_limits(provider_calls: list[dict[str, Any]]) -> None
     b = _budget(t.token).json()
     assert b["monthly_budget_usd"] is None and b["percent_used"] is None
     assert b["hard_stop"] is False
-    assert _generate(t).status_code == 201
+    assert _generate(t).ok
 
 
 def test_put_and_get_budget_roundtrip() -> None:
@@ -274,8 +271,7 @@ def test_hard_stop_blocks_when_spend_reaches_budget(provider_calls: list[dict[st
     _set_budget(t, 1, hard_stop=True)
     rows = _usage_rows(t.id)
     r = _generate(t)
-    assert r.status_code == 402, r.text
-    assert "AI models" in r.json()["detail"]
+    assert not r.ok and "AI models" in r.error, r.error
     assert provider_calls == []  # the model was never called
     assert _usage_rows(t.id) == rows  # and nothing was recorded
 
@@ -284,14 +280,14 @@ def test_hard_stop_allows_just_below_budget(provider_calls: list[dict[str, Any]]
     t = _tenant()
     _seed(t.id, "0.99")
     _set_budget(t, 1, hard_stop=True)
-    assert _generate(t).status_code == 201
+    assert _generate(t).ok
 
 
 def test_over_budget_without_hard_stop_still_allowed(provider_calls: list[dict[str, Any]]) -> None:
     t = _tenant()
     _seed(t.id, "5.00")
     _set_budget(t, 1, hard_stop=False)
-    assert _generate(t).status_code == 201
+    assert _generate(t).ok
     assert _budget(t.token).json()["percent_used"] >= 500
 
 
@@ -301,9 +297,10 @@ def test_lowering_budget_below_spend_blocks_next_call(
     t = _tenant()
     _seed(t.id, "2.00")
     _set_budget(t, 10, hard_stop=True)
-    assert _generate(t).status_code == 201
+    assert _generate(t).ok
     _set_budget(t, 1, hard_stop=True)
-    assert _generate(t).status_code == 402
+    refused = _generate(t)
+    assert not refused.ok and "AI models" in refused.error, refused.error
 
 
 # ---------- unpriced models under a hard stop ----------
@@ -333,8 +330,7 @@ def test_hard_stop_refuses_an_unpriced_model(provider_calls: list[dict[str, Any]
     _set_budget(t, 5, hard_stop=True)
     rows = _usage_rows(t.id)
     r = _generate(t)
-    assert r.status_code == 409, r.text
-    assert "no known price" in r.json()["detail"]
+    assert not r.ok and "no known price" in r.error, r.error
     assert provider_calls == [] and _usage_rows(t.id) == rows  # never called, nothing recorded
 
 
@@ -343,7 +339,7 @@ def test_unpriced_model_is_allowed_without_hard_stop(
 ) -> None:
     t = _tenant(model="some-unpriced-model")
     _set_budget(t, 5, hard_stop=False)
-    assert _generate(t).status_code == 201
+    assert _generate(t).ok
     assert _budget(t.token).json()["unpriced_calls"] == 1
 
 
@@ -352,9 +348,9 @@ def test_hard_stop_falls_back_to_a_priced_model(provider_calls: list[dict[str, A
     _route_with_fallback(t, "some-unpriced-model", "gpt-4o-mini")
     _set_budget(t, 5, hard_stop=True)
     r = _generate(t)
-    assert r.status_code == 201, r.text
-    assert r.json()["model_used"] == "gpt-4o-mini"
-    assert r.json()["cost_usd"] is not None
+    assert r.ok, r.error
+    assert r.strategy is not None and r.strategy["model_used"] == "gpt-4o-mini"
+    assert r.strategy["cost_usd"] is not None
 
 
 def test_anthropic_models_are_priced() -> None:

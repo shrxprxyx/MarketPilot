@@ -20,6 +20,7 @@ from app.db.rls import set_rls_context
 from app.main import app
 from app.models.membership import Membership
 from app.models.user import User
+from tests.strategy_helpers import generate
 
 client = TestClient(app, raise_server_exceptions=False)
 
@@ -111,11 +112,9 @@ def _versions(token: str, n: int, month: str = "2026-12") -> tuple[str, list[str
     ).json()["id"]
     ids = []
     for _ in range(n):
-        r = client.post(
-            f"/api/v1/clients/{cid}/strategies", json={"month": month}, headers=_auth(token)
-        )
-        assert r.status_code in (201, 202), r.text
-        ids.append(r.json()["id"])
+        made = generate(client, token, cid, month)
+        assert made.strategy is not None, made.error
+        ids.append(made.strategy["id"])
     return cid, ids
 
 

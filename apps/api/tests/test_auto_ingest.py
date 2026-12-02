@@ -24,6 +24,7 @@ from app.models.membership import Membership
 from app.models.user import User
 from app.rag.auto_docs import brand_profile_document_text
 from app.rag.ingest import ingest_document
+from tests.strategy_helpers import generate
 
 client = TestClient(app, raise_server_exceptions=False)
 
@@ -307,11 +308,9 @@ def test_strategy_excludes_profile_chunks_and_has_the_profile_once(
     )
     _run_pending_jobs()
 
-    r = client.post(
-        f"/api/v1/clients/{cid}/strategies", json={"month": "2026-12"}, headers=_auth(admin_token)
-    )
-    assert r.status_code == 201, r.text
-    titles = {s["document_title"] for s in r.json()["sources"]}
+    made = generate(client, admin_token, cid, "2026-12")
+    assert made.strategy is not None, made.error
+    titles = {s["document_title"] for s in made.strategy["sources"]}
     assert titles == {"Pirate rum notes"}  # the auto profile document is not a "source"
     prompt = "\n".join(m["content"] for m in seen[-1]["messages"])
     assert prompt.count("Playful pirate captain") == 1
