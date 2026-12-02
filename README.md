@@ -777,15 +777,17 @@ sequenceDiagram
   rationale), `risks[]` (risk and mitigation).
 - **Versioning:** regenerating creates a new version for that client and month, assigned under a
   row lock so concurrent requests queue instead of colliding.
-- **Safe retries:** send an `Idempotency-Key` header and a retried request returns the strategy
-  the first one made, without calling the model again. While the first is still running the retry
-  gets a 409; the same key with another client or month gets a 422; a failed generation frees the
-  key. Results are remembered in Redis for 24 hours. If Redis cannot be reached, a request that
-  carries a key gets a 503 and nothing is generated. The web app sends a key and reuses it until
-  that client and month succeed (a full page reload forgets it).
-- **Failure behaviour:** a failed or invalid generation stores nothing; the API returns 402
-  (budget), 409 (no route, or unpriced model under a hard stop) or 502 (provider or schema
-  failure), and the UI shows the message with a link to **AI models** where relevant.
+- **Background job:** `POST /clients/{id}/strategies` answers `202` with a `job_id` and a Celery
+  worker writes the strategy. Follow it with `GET /jobs/{id}` or its SSE stream (progress 5 percent
+  after facts and sources, 40 after the plan, 100 when saved); `result_ref.strategy_id` is the new
+  version. `DELETE /jobs/{id}` cancels it at the next checkpoint: no strategy is stored, and the
+  model calls already made stay in the usage log.
+- **Safe retries:** send an `Idempotency-Key` header and a retried request returns the same job
+  (and its strategy once finished) without calling the model again; the same key with another
+  client or month gets a 422. The web app sends a key until the job is created.
+- **Failure behaviour:** a failed or invalid generation stores nothing; the job ends `failed` with
+  the message (budget reached, no route, unpriced model under a hard stop, or a provider or schema
+  failure), and the UI shows it with a link to **AI models** where relevant.
 
 ---
 
@@ -871,7 +873,7 @@ signed-in member of the agency; roles are listed in [section 7.4](#74-roles-and-
 | | `POST /clients/{id}/documents` | admin, manager | Upload a file (multipart) or paste text (JSON); returns a `job_id`; accepts `Idempotency-Key` |
 | | `POST /documents/{id}/reindex`, `DELETE /documents/{id}` | admin, manager | Re-index (returns a `job_id`, accepts `Idempotency-Key`), delete |
 | | `POST /clients/{id}/search` | any | Hybrid search |
-| Strategies | `POST /clients/{id}/strategies` | admin, manager | Generate a new version; accepts `Idempotency-Key` |
+| Strategies | `POST /clients/{id}/strategies` | admin, manager | Queue a new version (`202`, `job_id`); accepts `Idempotency-Key` |
 | | `GET /clients/{id}/strategies`, `GET /strategies/{id}` | any | List, read |
 | Jobs | `GET /jobs`, `GET /jobs/{id}` | any | List (paginated, filter by `status` and `type`), read |
 | | `DELETE /jobs/{id}` | admin, manager | Cancel a queued or running job |
