@@ -19,7 +19,7 @@ from app.db.session import get_db
 from app.models.client import Client
 from app.models.tenant import Tenant
 from app.rag.chunking import CHARS_PER_TOKEN
-from app.strategy.generator import prepare_prompt
+from app.strategy.generator import STRATEGY_STAGES, pipeline_tokens, prepare_prompt
 
 router = APIRouter(tags=["ai"])
 
@@ -48,6 +48,7 @@ class EstimateOut(BaseModel):
     tokens_out_max: int
     cost_max_usd: Decimal | None  # null = no price known for the model
     model: str
+    stages: int  # model calls in one generation; the figures above cover all of them
 
 
 def _out(s: BudgetStatus) -> BudgetOut:
@@ -110,7 +111,8 @@ async def estimate(
     task: Literal["strategy"] = "strategy",
 ) -> EstimateOut:
     """Pre-flight estimate: builds the real prompt but never calls the model. Input tokens
-    are characters / CHARS_PER_TOKEN; the cost is a maximum (output at the route's cap)."""
+    are characters / CHARS_PER_TOKEN; the cost is a maximum (every stage's output at the
+    route's cap)."""
     client = await db.scalar(
         select(Client).where(Client.id == client_id, Client.tenant_id == current.tenant_id)
     )
@@ -123,14 +125,16 @@ async def estimate(
             409, "Conflict", "Set up a model for the strategy task in AI models."
         ) from exc
     messages, _ = await prepare_prompt(db, tenant_id=current.tenant_id, client=client, month=month)
-    tokens_in = sum(len(m["content"]) for m in messages) // CHARS_PER_TOKEN
+    prompt_tokens = sum(len(m["content"]) for m in messages) // CHARS_PER_TOKEN
+    tokens_in, tokens_out = pipeline_tokens(prompt_tokens, route.max_tokens)
     target = targets[0]
     cost = compute_cost(
-        await _price(db, target.connection.provider, target.model), tokens_in, route.max_tokens
+        await _price(db, target.connection.provider, target.model), tokens_in, tokens_out
     )
     return EstimateOut(
         tokens_in_est=tokens_in,
-        tokens_out_max=route.max_tokens,
+        tokens_out_max=tokens_out,
         cost_max_usd=None if cost is None else cost.quantize(_SIX_PLACES),
         model=target.model,
+        stages=STRATEGY_STAGES,
     )

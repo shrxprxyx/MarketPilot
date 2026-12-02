@@ -29,6 +29,17 @@ from app.strategy.schemas import StrategyPlan
 
 EXCERPT_CHARS = 240
 
+# Model calls in one generation. The tasks and calendar stages (SRS §10.1) raise this.
+STRATEGY_STAGES = 1
+
+
+def pipeline_tokens(prompt_tokens: int, max_tokens: int) -> tuple[int, int]:
+    """Upper bound on (tokens in, tokens out) for the whole run. Each stage reads the prompt
+    plus, at most, everything the earlier stages wrote."""
+    tokens_in = sum(prompt_tokens + i * max_tokens for i in range(STRATEGY_STAGES))
+    return tokens_in, STRATEGY_STAGES * max_tokens
+
+
 # Called between stages with (percent, message). The job runner uses it to report progress
 # and to stop when the job was cancelled (SRS §3.5).
 Checkpoint = Callable[[int, str], Awaitable[None]]

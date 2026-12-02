@@ -29,7 +29,9 @@ class Generated:
 
     @property
     def error(self) -> str:
-        return str((self.job or {}).get("error") or "")
+        if self.job is None:  # refused before a job was queued
+            return str(self.post.json().get("detail") or "")
+        return str(self.job.get("error") or "")
 
 
 def run_queued(queued: list[tuple[UUID, UUID]]) -> None:

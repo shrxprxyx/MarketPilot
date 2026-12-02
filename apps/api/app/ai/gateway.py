@@ -249,6 +249,26 @@ async def _record_usage(
     return cost
 
 
+BUDGET_REACHED = "Monthly AI budget reached. An admin can raise it in AI models."
+UNPRICED_UNDER_HARD_STOP = (
+    "This model has no known price, so the monthly budget hard stop cannot be "
+    "enforced for it. Use a priced model or turn the hard stop off in AI models."
+)
+
+
+async def preflight(db: AsyncSession, *, tenant_id: UUID, task: str) -> None:
+    """The refusals `complete` would give for a budget, a missing route or an unpriced model
+    under a hard stop, raised before a job is queued so the caller can say so immediately."""
+    if await hard_stop_reached(db, tenant_id):
+        raise BudgetExceededError(BUDGET_REACHED)
+    _, targets = await _targets(db, tenant_id, task)
+    if await hard_stop_active(db, tenant_id):
+        for t in targets:
+            if await _price(db, t.connection.provider, t.model) is not None:
+                return
+        raise UnpricedModelError(UNPRICED_UNDER_HARD_STOP)
+
+
 async def complete(
     db: AsyncSession,
     *,
@@ -260,9 +280,7 @@ async def complete(
     schema: type[T] | None = None,
 ) -> GatewayResult:
     if await hard_stop_reached(db, tenant_id):
-        raise BudgetExceededError(
-            "Monthly AI budget reached. An admin can raise it in AI models."
-        )
+        raise BudgetExceededError(BUDGET_REACHED)
     route, targets = await _targets(db, tenant_id, task)
     if any(t.demo for t in targets):
         try:
@@ -275,10 +293,7 @@ async def complete(
             t for t in targets if await _price(db, t.connection.provider, t.model) is not None
         ]
         if not targets:
-            raise UnpricedModelError(
-                "This model has no known price, so the monthly budget hard stop cannot be "
-                "enforced for it. Use a priced model or turn the hard stop off in AI models."
-            )
+            raise UnpricedModelError(UNPRICED_UNDER_HARD_STOP)
     try:
         return await asyncio.wait_for(
             _run_targets(

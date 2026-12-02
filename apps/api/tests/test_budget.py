@@ -10,7 +10,7 @@ import json
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Any
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import pytest
 from fastapi.testclient import TestClient
@@ -18,7 +18,9 @@ from sqlalchemy import text
 
 import app.ai.gateway as gateway
 import app.ai.providers as providers
+import app.api.v1.ai_budget as ai_budget_api
 import app.db.engine as db_engine
+import app.strategy.generator as generator
 from app.auth.jwt import create_access_token
 from app.auth.password import hash_password
 from app.db.rls import set_rls_context
@@ -271,7 +273,8 @@ def test_hard_stop_blocks_when_spend_reaches_budget(provider_calls: list[dict[st
     _set_budget(t, 1, hard_stop=True)
     rows = _usage_rows(t.id)
     r = _generate(t)
-    assert not r.ok and "AI models" in r.error, r.error
+    assert r.post.status_code == 402 and r.job is None, r.post.text  # refused, not queued
+    assert "AI models" in r.error
     assert provider_calls == []  # the model was never called
     assert _usage_rows(t.id) == rows  # and nothing was recorded
 
@@ -300,7 +303,7 @@ def test_lowering_budget_below_spend_blocks_next_call(
     assert _generate(t).ok
     _set_budget(t, 1, hard_stop=True)
     refused = _generate(t)
-    assert not refused.ok and "AI models" in refused.error, refused.error
+    assert refused.post.status_code == 402 and refused.job is None, refused.post.text
 
 
 # ---------- unpriced models under a hard stop ----------
@@ -330,7 +333,8 @@ def test_hard_stop_refuses_an_unpriced_model(provider_calls: list[dict[str, Any]
     _set_budget(t, 5, hard_stop=True)
     rows = _usage_rows(t.id)
     r = _generate(t)
-    assert not r.ok and "no known price" in r.error, r.error
+    assert r.post.status_code == 409 and r.job is None, r.post.text
+    assert "no known price" in r.error
     assert provider_calls == [] and _usage_rows(t.id) == rows  # never called, nothing recorded
 
 
@@ -351,6 +355,40 @@ def test_hard_stop_falls_back_to_a_priced_model(provider_calls: list[dict[str, A
     assert r.ok, r.error
     assert r.strategy is not None and r.strategy["model_used"] == "gpt-4o-mini"
     assert r.strategy["cost_usd"] is not None
+
+
+def test_a_retry_of_an_accepted_request_still_replays_after_the_budget_is_used_up(
+    provider_calls: list[dict[str, Any]],
+) -> None:
+    t = _tenant()
+    _set_budget(t, 10, hard_stop=True)
+    key = f"budget-{uuid4()}"
+    first = generate(client, t.token, str(t.client_id), key=key)
+    assert first.ok
+    _seed(t.id, "50.00")  # now over budget
+    again = generate(client, t.token, str(t.client_id), key=key)
+    assert again.post.status_code == 202
+    assert again.post.json()["job_id"] == first.post.json()["job_id"]
+    assert generate(client, t.token, str(t.client_id)).post.status_code == 402
+
+
+def test_estimate_covers_every_stage_of_the_run(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    t = _tenant("gpt-4o-mini")  # 0.15 in / 0.60 out per 1M tokens
+    one = _estimate(t.token, t.client_id).json()
+    monkeypatch.setattr(generator, "STRATEGY_STAGES", 3)
+    monkeypatch.setattr(ai_budget_api, "STRATEGY_STAGES", 3)
+    three = _estimate(t.token, t.client_id).json()
+    prompt, cap = one["tokens_in_est"], one["tokens_out_max"]
+    assert one["stages"] == 1 and three["stages"] == 3
+    assert three["tokens_out_max"] == 3 * cap
+    assert three["tokens_in_est"] == prompt + (prompt + cap) + (prompt + 2 * cap)
+    expected = (
+        Decimal(three["tokens_in_est"]) * Decimal("0.15")
+        + Decimal(three["tokens_out_max"]) * Decimal("0.60")
+    ) / Decimal(1_000_000)
+    assert Decimal(three["cost_max_usd"]) == expected.quantize(Decimal("0.000001"))
 
 
 def test_anthropic_models_are_priced() -> None:

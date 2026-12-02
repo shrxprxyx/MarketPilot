@@ -364,11 +364,11 @@ def test_invalid_model_output_fails_the_job_and_stores_nothing(
     assert client.get(url, headers=_auth(admin_token)).json()["items"] == []
 
 
-def test_no_route_fails_the_job_with_setup_hint(mock_model: list[dict[str, Any]]) -> None:
+def test_no_route_is_refused_before_a_job_is_queued(mock_model: list[dict[str, Any]]) -> None:
     token = str(_register(_OTHER)["access_token"])  # a tenant with no routes
     cid = _new_client(token, name="No Route Co")
     g = _generate(token, cid)
-    assert g.job is not None and g.job["status"] == "failed"
+    assert g.post.status_code == 409 and g.job is None
     assert "AI models" in g.error
     assert mock_model == []
 

@@ -14,6 +14,7 @@ from sqlalchemy import select, tuple_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.ai.gateway import BudgetExceededError, NoRouteError, UnpricedModelError, preflight
 from app.auth.dependencies import CurrentUser, get_current_user, require_role
 from app.core.audit import log_audit
 from app.core.errors import ProblemException
@@ -29,7 +30,7 @@ from app.models.strategy import Strategy
 from app.rag.queue import enqueue_ingest
 from app.strategy.approval import approve_strategy
 from app.strategy.queue import enqueue_strategy
-from app.strategy.runner import STRATEGY_JOB
+from app.strategy.runner import NO_ROUTE_HINT, STRATEGY_JOB
 
 logger = logging.getLogger(__name__)
 router = APIRouter(tags=["strategies"])
@@ -117,6 +118,15 @@ async def create_strategy(
     )
     if replay is not None:
         return _started(replay)
+    # Refuse what the worker would refuse, now, instead of after a queued job fails.
+    try:
+        await preflight(db, tenant_id=current.tenant_id, task="strategy")
+    except BudgetExceededError as exc:
+        raise ProblemException(402, "Payment Required", str(exc)) from exc
+    except UnpricedModelError as exc:
+        raise ProblemException(409, "Conflict", str(exc)) from exc
+    except NoRouteError as exc:
+        raise ProblemException(409, "Conflict", NO_ROUTE_HINT) from exc
 
     job = await create_job(
         db,
