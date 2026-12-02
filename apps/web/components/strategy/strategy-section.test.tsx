@@ -254,6 +254,35 @@ describe("generating", () => {
     expect(screen.getByRole("status")).toHaveTextContent("Plan written (40%)");
   });
 
+  it("shows the estimate from before the run next to the actual cost", async () => {
+    as("manager");
+    estimate = { data: { tokens_in_est: 3200, tokens_out_max: 2048, cost_max_usd: "0.0417", model: "m", stages: 1 } };
+    generate.mockResolvedValue(strategy({ id: "s9", cost_usd: "0.0123" }));
+    render(<StrategySection clientId="c1" />);
+    expect(screen.queryByText(/^Estimated up to \$0\.0417$/)).not.toBeInTheDocument(); // an old plan
+    await userEvent.click(screen.getByRole("button", { name: "Generate strategy" }));
+    expect(await screen.findByText("Estimated up to $0.0417")).toBeInTheDocument();
+    expect(screen.getByText("$0.0123")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "2026-12 · v1" }));
+    expect(screen.queryByText("Estimated up to $0.0417")).not.toBeInTheDocument();
+  });
+
+  it("says there was no estimate for an unpriced model, and shows none when there was none", async () => {
+    as("manager");
+    estimate = { data: { tokens_in_est: 900, tokens_out_max: 2048, cost_max_usd: null, model: "m", stages: 1 } };
+    generate.mockResolvedValue(strategy({ id: "s9", cost_usd: null }));
+    const { unmount } = render(<StrategySection clientId="c1" />);
+    await userEvent.click(screen.getByRole("button", { name: "Generate strategy" }));
+    expect(await screen.findByText("No estimate: unpriced model")).toBeInTheDocument();
+    unmount();
+    estimate = {};
+    generate.mockResolvedValue(strategy({ id: "s10" }));
+    render(<StrategySection clientId="c1" />);
+    await userEvent.click(screen.getByRole("button", { name: "Generate strategy" }));
+    expect(await screen.findByText("$0.0123")).toBeInTheDocument();
+    expect(screen.queryByText(/Estimated up to|No estimate/)).not.toBeInTheDocument();
+  });
+
   it("links to AI models when no model is set up (409)", async () => {
     as("manager");
     generate.mockRejectedValue(

@@ -29,6 +29,8 @@ export function StrategySection({ clientId }: { clientId: string }) {
   const blocked = !!budget?.hard_stop && budget.percent_used !== null && budget.percent_used >= 100;
   const estimate = useEstimate(clientId, month, canWrite && !blocked).data;
   const [picked, setPicked] = useState<Strategy | null>(null);
+  // The estimate the user saw when they started a generation, kept with the strategy it made.
+  const [quote, setQuote] = useState<{ id: string; max: string | null } | null>(null);
   const [error, setError] = useState<{ status: number; detail: string } | null>(null);
 
   const items = data ?? [];
@@ -38,7 +40,10 @@ export function StrategySection({ clientId }: { clientId: string }) {
   async function run() {
     setError(null);
     try {
-      setPicked(await generate.mutateAsync({ month }));
+      const quoted = estimate ? estimate.cost_max_usd : undefined;
+      const made = await generate.mutateAsync({ month });
+      setPicked(made);
+      setQuote(quoted === undefined ? null : { id: made.id, max: quoted });
     } catch (e) {
       setError(
         e instanceof ApiError
@@ -133,7 +138,12 @@ export function StrategySection({ clientId }: { clientId: string }) {
               </Button>
             ))}
           </div>
-          {shown && <StrategyView strategy={shown} />}
+          {shown && (
+            <StrategyView
+              strategy={shown}
+              estimatedMaxUsd={quote?.id === shown.id ? quote.max : undefined}
+            />
+          )}
         </>
       )}
     </section>

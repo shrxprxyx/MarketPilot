@@ -12,7 +12,18 @@ function Block({ title, children }: { title: string; children: React.ReactNode }
   );
 }
 
-export function StrategyView({ strategy }: { strategy: Strategy }) {
+/**
+ * `estimatedMaxUsd` is the pre-flight maximum shown when this strategy was generated, so the
+ * actual cost can be read against it. Leave it out (undefined) when there was none; null
+ * means the model had no known price.
+ */
+export function StrategyView({
+  strategy,
+  estimatedMaxUsd,
+}: {
+  strategy: Strategy;
+  estimatedMaxUsd?: string | null;
+}) {
   const { plan } = strategy;
   return (
     <div className="flex flex-col gap-8">
@@ -47,6 +58,13 @@ export function StrategyView({ strategy }: { strategy: Strategy }) {
           <dd className="mt-1.5">
             {strategy.cost_usd === null ? "Cost unknown" : formatCost(strategy.cost_usd)}
           </dd>
+          {estimatedMaxUsd !== undefined && (
+            <dd className="mt-1 text-xs text-muted-foreground">
+              {estimatedMaxUsd === null
+                ? "No estimate: unpriced model"
+                : `Estimated up to ${formatCost(estimatedMaxUsd)}`}
+            </dd>
+          )}
         </div>
       </dl>
 

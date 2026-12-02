@@ -17,6 +17,7 @@ export type Estimate = {
   tokens_out_max: number;
   cost_max_usd: string | null; // null = no price known for the model
   model: string;
+  stages: number; // model calls in one generation; the figures above cover all of them
 };
 
 export function useBudget(enabled = true) {
