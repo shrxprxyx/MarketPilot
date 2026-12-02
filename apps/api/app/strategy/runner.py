@@ -40,6 +40,7 @@ async def run_strategy_job(db: AsyncSession, tenant_id: UUID, job_id: UUID) -> N
         return
 
     await update_job(db, tenant_id, job_id, status="running", progress=1, message="Starting")
+    await set_rls_context(db, tenant_id=tenant_id)  # the commit ended the transaction
 
     async def checkpoint(percent: int, message: str) -> None:
         await db.commit()  # keep the usage rows of the calls already made, even if we stop now

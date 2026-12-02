@@ -1,6 +1,7 @@
 """Strategy generation is a background job now (FR-STR-08). These helpers queue one through
 the API, run it inline instead of in a Celery worker, and return what a user would see."""
 import asyncio
+import threading
 from dataclasses import dataclass
 from typing import Any
 from uuid import UUID
@@ -11,6 +12,9 @@ from fastapi.testclient import TestClient
 import app.api.v1.strategies as strategies_api
 import app.db.engine as db_engine
 from app.strategy.runner import run_strategy_job
+
+# Patching a module attribute is process-wide, so callers on several threads take turns.
+_QUEUE_PATCH = threading.Lock()
 
 
 @dataclass
@@ -47,14 +51,15 @@ def generate(
 ) -> Generated:
     headers = {"Authorization": f"Bearer {token}"} | ({"Idempotency-Key": key} if key else {})
     queued: list[tuple[UUID, UUID]] = []
-    mp = pytest.MonkeyPatch()
-    mp.setattr(strategies_api, "enqueue_strategy", lambda t, j: queued.append((t, j)))
-    try:
-        post = client.post(
-            f"/api/v1/clients/{cid}/strategies", json={"month": month}, headers=headers
-        )
-    finally:
-        mp.undo()
+    with _QUEUE_PATCH:
+        mp = pytest.MonkeyPatch()
+        mp.setattr(strategies_api, "enqueue_strategy", lambda t, j: queued.append((t, j)))
+        try:
+            post = client.post(
+                f"/api/v1/clients/{cid}/strategies", json={"month": month}, headers=headers
+            )
+        finally:
+            mp.undo()
     if post.status_code != 202:
         return Generated(post, None, None)
     if run:

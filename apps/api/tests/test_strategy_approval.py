@@ -165,9 +165,9 @@ def test_reapproving_is_a_noop_and_superseded_can_return(admin_token: str, route
 
 def test_months_are_independent_and_list_filters_by_status(admin_token: str, routed: None) -> None:
     cid, (dec,) = _versions(admin_token, 1, "2026-12")
-    jan = client.post(
-        f"/api/v1/clients/{cid}/strategies", json={"month": "2027-01"}, headers=_auth(admin_token)
-    ).json()["id"]
+    jan_made = generate(client, admin_token, cid, "2027-01").strategy
+    assert jan_made is not None
+    jan = jan_made["id"]
     _approve(admin_token, dec)
     _approve(admin_token, jan)
     url = f"/api/v1/clients/{cid}/strategies?status=approved"

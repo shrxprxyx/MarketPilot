@@ -55,7 +55,11 @@ async def publish(job: Job) -> None:
 async def _load(db: AsyncSession, tenant_id: UUID, job_id: UUID) -> Job | None:
     await set_rls_context(db, tenant_id=tenant_id)
     job: Job | None = await db.scalar(
-        select(Job).where(Job.id == job_id, Job.tenant_id == tenant_id)
+        select(Job)
+        .where(Job.id == job_id, Job.tenant_id == tenant_id)
+        # Without this a job already loaded in this session keeps its old status, and a
+        # cancel made through the API in the meantime would never be noticed.
+        .execution_options(populate_existing=True)
     )
     return job
 
