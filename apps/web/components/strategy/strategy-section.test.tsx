@@ -41,10 +41,15 @@ let list: { data?: unknown[]; isLoading: boolean; isError: boolean } = {
   isError: false,
 };
 let pending = false;
+let progress: { progress: number; message: string | null } | null = null;
 const generate = vi.fn();
 vi.mock("@/lib/queries/strategies", () => ({
   useStrategies: () => list,
-  useGenerateStrategy: () => ({ mutateAsync: (...a: unknown[]) => generate(...a), isPending: pending }),
+  useGenerateStrategy: () => ({
+    mutateAsync: (...a: unknown[]) => generate(...a),
+    isPending: pending,
+    progress,
+  }),
 }));
 
 let budget: Record<string, unknown> | undefined;
@@ -92,6 +97,7 @@ beforeEach(() => {
   vi.setSystemTime(new Date("2026-11-15T12:00:00Z"));
   setList([strategy()]);
   pending = false;
+  progress = null;
   budget = undefined;
   estimate = {};
   estimateArgs.length = 0;
@@ -238,6 +244,14 @@ describe("generating", () => {
     render(<StrategySection clientId="c1" />);
     expect(screen.getByRole("button", { name: "Generating…" })).toBeDisabled();
     expect(screen.getByRole("status")).toHaveTextContent(/generating/i);
+  });
+
+  it("shows the job's stage and percentage while it runs", () => {
+    as("manager");
+    pending = true;
+    progress = { progress: 40, message: "Plan written" };
+    render(<StrategySection clientId="c1" />);
+    expect(screen.getByRole("status")).toHaveTextContent("Plan written (40%)");
   });
 
   it("links to AI models when no model is set up (409)", async () => {

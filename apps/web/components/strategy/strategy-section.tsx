@@ -92,7 +92,10 @@ export function StrategySection({ clientId }: { clientId: string }) {
         </p>
       )}
       <div role="status" className="text-sm text-muted-foreground">
-        {generate.isPending && "Generating your strategy. This can take up to a minute."}
+        {generate.isPending &&
+          (generate.progress
+            ? `${generate.progress.message ?? "Working"} (${generate.progress.progress}%)`
+            : "Generating your strategy. This can take up to a minute.")}
       </div>
       {error && (
         <div className="flex flex-col gap-2">

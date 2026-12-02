@@ -1,5 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, renderHook, waitFor } from "@testing-library/react";
+import { ApiError } from "@/lib/api/problem";
 import { useBudget } from "@/lib/queries/budget";
 import { useGenerateStrategy, useStrategies } from "@/lib/queries/strategies";
 
@@ -9,7 +10,36 @@ vi.mock("@/lib/api/client", () => ({
   apiFetch: async (path: string, init?: RequestInit) => {
     calls.push({ path, init });
     if (init?.method === "POST" && postFails) throw new Error("connection lost");
-    return init?.method === "POST" ? { id: "s1" } : { items: [], next_cursor: null };
+    if (init?.method === "POST") return { job_id: "j1", strategy_id: null };
+    if (path === "/strategies/s1") return { id: "s1" };
+    return { items: [], next_cursor: null };
+  },
+}));
+
+// The stream reports progress, then the job's last state, as the API's stream would.
+let finish: Record<string, unknown> = {};
+const stopWatching = vi.fn();
+vi.mock("@/lib/api/job-stream", () => ({
+  isFinished: (status: string) => ["succeeded", "failed", "cancelled"].includes(status),
+  watchJob: (_id: string, h: { onEvent: (e: unknown) => void }) => {
+    queueMicrotask(() =>
+      h.onEvent({ job_id: "j1", type: "strategy", status: "running", progress: 40, message: "Plan written", error: null, result_ref: null }),
+    );
+    setTimeout(
+      () =>
+        h.onEvent({
+          job_id: "j1",
+          type: "strategy",
+          status: "succeeded",
+          progress: 100,
+          message: "Strategy ready",
+          error: null,
+          result_ref: { strategy_id: "s1" },
+          ...finish,
+        }),
+      5,
+    );
+    return stopWatching;
   },
 }));
 
@@ -20,6 +50,8 @@ function wrapper({ children }: { children: React.ReactNode }) {
 beforeEach(() => {
   calls.length = 0;
   postFails = false;
+  finish = {};
+  stopWatching.mockClear();
 });
 
 const sentKeys = () =>
@@ -46,7 +78,55 @@ describe("strategy hooks", () => {
     const post = calls.find((c) => c.init?.method === "POST");
     expect(post?.path).toBe("/clients/c1/strategies");
     expect(JSON.parse(String(post?.init?.body))).toEqual({ month: "2026-12" });
-    await waitFor(() => expect(calls.filter((c) => !c.init?.method).length).toBe(2));
+    await waitFor(
+      () =>
+        expect(calls.filter((c) => c.path === "/clients/c1/strategies?limit=100").length).toBe(2),
+    );
+  });
+
+  it("waits for the job and resolves with the strategy it made", async () => {
+    const { result } = renderHook(() => useGenerateStrategy("c1"), { wrapper });
+    let made: unknown;
+    await act(async () => {
+      made = await result.current.mutateAsync({ month: "2026-12" });
+    });
+    expect(made).toEqual({ id: "s1" });
+    expect(calls.map((c) => c.path)).toContain("/strategies/s1");
+    expect(stopWatching).toHaveBeenCalled(); // the stream is closed once the job is done
+    expect(result.current.progress).toBeNull(); // nothing is shown after it finishes
+  });
+
+  it("reports the job's progress while it runs", async () => {
+    const seen: (number | undefined)[] = [];
+    const { result } = renderHook(
+      () => {
+        const g = useGenerateStrategy("c1");
+        seen.push(g.progress?.progress);
+        return g;
+      },
+      { wrapper },
+    );
+    await act(async () => {
+      await result.current.mutateAsync({ month: "2026-12" });
+    });
+    expect(seen).toContain(40);
+  });
+
+  it("rejects with the job's error, pointing to AI models for setup problems", async () => {
+    finish = { status: "failed", error: "Set up a model for the strategy task in AI models.", result_ref: null };
+    const { result } = renderHook(() => useGenerateStrategy("c1"), { wrapper });
+    let error: unknown;
+    await act(async () => {
+      error = await result.current.mutateAsync({ month: "2026-12" }).catch((e) => e);
+    });
+    expect(error).toBeInstanceOf(ApiError);
+    expect((error as ApiError).status).toBe(409);
+    finish = { status: "failed", error: "The model call failed.", result_ref: null };
+    await act(async () => {
+      error = await result.current.mutateAsync({ month: "2026-12" }).catch((e) => e);
+    });
+    expect((error as ApiError).status).toBe(502);
+    expect((error as ApiError).detail).toBe("The model call failed.");
   });
 
   it("refetches the budget after generating, since spend changed", async () => {
