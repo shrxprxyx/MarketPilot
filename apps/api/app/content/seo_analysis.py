@@ -11,6 +11,7 @@ import logging
 import re
 from dataclasses import dataclass
 from typing import Any
+from urllib.parse import urlparse
 from uuid import UUID
 
 from sqlalchemy import select
@@ -160,3 +161,8 @@ def score_piece(
         platform=platform,
         site_host=site_host,
     )
+
+
+def site_host(website_url: str | None) -> str | None:
+    """The client's own domain, so a link to it counts as an internal link."""
+    return urlparse(website_url).hostname if website_url else None

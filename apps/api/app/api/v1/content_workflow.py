@@ -4,7 +4,6 @@ checked here on the server (§2.2). See app.content.workflow for the rules."""
 
 import logging
 from typing import Annotated, Any
-from urllib.parse import urlparse
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Request
@@ -15,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.v1.content import ContentDetailOut, detail_out
 from app.auth.dependencies import CurrentUser, get_current_user, require_role
 from app.content import seo_analysis, workflow
+from app.content.rescore import rescore
 from app.core.audit import log_audit
 from app.core.errors import ProblemException
 from app.core.request import client_ip
@@ -115,6 +115,7 @@ async def update_content(
     changes = body.model_dump(exclude_unset=True)
     if not changes:
         raise ProblemException(422, "Unprocessable Entity", "Send at least one field to change.")
+    user_id = current.user.id  # read now: the commit in _finish expires the loaded user
     piece = await workflow.load_piece(db, current, content_id)
     before = piece.status
     doc_id = await workflow.edit(
@@ -122,9 +123,12 @@ async def update_content(
         title=changes.get("title"), body=changes.get("body"),
         target_keyword=changes.get("target_keyword"),
     )
-    return await _finish(
-        db, request, current, piece, "edited", before, doc_id, fields=sorted(changes)
-    )
+    await _finish(db, request, current, piece, "edited", before, doc_id, fields=sorted(changes))
+    # The edit is saved first: the voice judge is a model call and must not hold the lock.
+    piece = await rescore(db, current, user_id, content_id, voice="body" in changes)
+    out = await detail_out(db, piece)
+    await db.commit()
+    return out
 
 
 @router.post("/content/{content_id}/submit", response_model=ContentDetailOut)
@@ -187,8 +191,7 @@ async def analyse_content_seo(
         raise ProblemException(404, "Not Found", "Content not found.")
     user_id = current.user.id  # read now: the commit below expires the loaded user
     client = await db.get(Client, piece.client_id)
-    website = client.website_url if client else None
-    host = urlparse(website).hostname if website else None
+    host = seo_analysis.site_host(client.website_url if client else None)
     variation = await workflow.selected_variation(db, piece)
 
     titles: list[str] = []

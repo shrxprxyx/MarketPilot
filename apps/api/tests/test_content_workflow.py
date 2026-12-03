@@ -22,6 +22,7 @@ from app.content.schemas import ContentDraft, SeoSuggestions
 from app.content.seo import SOCIAL_WEIGHTS
 from app.db.rls import set_rls_context
 from app.main import app
+from app.models.brand_profile import BrandProfile
 from app.models.content import ContentPiece, ContentVariation
 from app.models.membership import Membership
 from app.models.user import User
@@ -628,7 +629,7 @@ class TestVariations:
         assert _post(admin_token, piece, "variations", count=1).status_code == 409
         assert _post(admin_token, piece, "variations", count=5).status_code == 422
 
-    def test_choosing_a_winner_unmarks_the_old_one_and_leaves_no_stale_scores(
+    def test_choosing_a_winner_unmarks_the_old_one_and_scores_the_new_text(
         self, admin_token: str, tenant_id: UUID, client_id: str, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         self._model(monkeypatch)
@@ -638,7 +639,8 @@ class TestVariations:
         assert r.status_code == 200
         shown = {v["label"]: v["is_selected"] for v in r.json()["variations"]}
         assert shown == {"A": False, "B": False, "C": True}
-        assert r.json()["voice_score"] is None and r.json()["seo_score"] is None
+        assert r.json()["voice_score"] is None  # the client has no brand profile to score with
+        assert r.json()["seo_score"] is not None  # scored when chosen: it is the text's own
         assert _post(admin_token, piece, "variations/E/select").status_code == 404
 
     def test_two_people_choosing_at_once_leave_exactly_one_winner(
@@ -682,3 +684,63 @@ class TestVariations:
         assert r.status_code == 200 and a["result_notes"] == "12 clicks"
         r = _call(manager, "PATCH", published, "variations/A", result_notes=None)
         assert r.status_code == 200 and r.json()["variations"][0]["result_notes"] is None
+
+
+class TestRescoringOnEdit:
+    """FR-CON-02, FR-CON-03: a piece's scores are those of the text it has now."""
+
+    @pytest.fixture
+    def banned(self, tenant_id: UUID, client_id: str) -> Any:
+        async def _set(on: bool) -> None:
+            async with db_engine.AsyncSessionLocal() as s:
+                await set_rls_context(s, tenant_id=tenant_id)
+                await s.execute(
+                    text("DELETE FROM brand_profiles WHERE client_id = :c"), {"c": client_id}
+                )
+                if on:
+                    s.add(BrandProfile(
+                        tenant_id=tenant_id, client_id=UUID(client_id), banned_terms=["stale"]
+                    ))
+                await s.commit()
+
+        asyncio.run(_set(True))
+        yield
+        asyncio.run(_set(False))
+
+    @staticmethod
+    def _judge(monkeypatch: pytest.MonkeyPatch) -> list[int]:
+        calls: list[int] = []
+
+        async def complete(*_: Any, **__: Any) -> Any:
+            calls.append(1)
+            raise gateway.NoRouteError("none")  # the rules alone score the voice
+
+        monkeypatch.setattr(gateway, "complete", complete)
+        return calls
+
+    def test_editing_the_text_scores_voice_and_seo_again(
+        self, admin_token: str, tenant_id: UUID, client_id: str, banned: None,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        self._judge(monkeypatch)
+        piece = _make(tenant_id, client_id, None)
+        r = _patch(admin_token, piece, body="Stale coffee, poured fresh.")
+        body = r.json()
+        assert r.status_code == 200 and body["seo_score"] is not None
+        assert body["voice_score"] == 75  # one banned term, 25 points
+        meta = body["variations"][0]["meta"]
+        assert meta["voice"]["rules"]["banned_found"] and meta["seo"]["score"] == body["seo_score"]
+        fixed = _patch(admin_token, piece, body="Fresh coffee, poured fresh.").json()
+        assert fixed["voice_score"] == 100
+
+    def test_editing_only_the_title_scores_seo_without_asking_the_judge(
+        self, admin_token: str, tenant_id: UUID, client_id: str, banned: None,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        calls = self._judge(monkeypatch)
+        piece = _make(tenant_id, client_id, None, kind="blog")
+        before = _patch(admin_token, piece, body="Plain words.").json()["seo_score"]
+        asked = len(calls)
+        after = _patch(admin_token, piece, title="Coffee: a guide for new fans of the roast").json()
+        assert len(calls) == asked
+        assert after["seo_score"] != before

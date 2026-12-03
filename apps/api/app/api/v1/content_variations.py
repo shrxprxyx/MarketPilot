@@ -15,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.v1.content import ContentDetailOut, detail_out
 from app.auth.dependencies import CurrentUser, get_current_user
 from app.content import generator, platforms, workflow
+from app.content.rescore import rescore
 from app.core.audit import log_audit
 from app.core.errors import ProblemException
 from app.core.request import client_ip
@@ -128,18 +129,22 @@ async def select_winner(
 ) -> ContentDetailOut:
     """Mark a variation as the winner: it becomes the piece's text, and the old winner is
     unmarked in the same step. An approved piece goes back to review, as it does when edited."""
+    user_id = current.user.id  # read now: the commit below expires the loaded user
     piece = await workflow.load_piece(db, current, content_id)
     before = piece.status
     doc_id = await workflow.select_winner(db, current, piece, label)
     _audit(db, request, current, piece, "winner_selected", label=label, status_from=before)
-    await db.flush()
-    out = await detail_out(db, piece)
+    unscored = piece.voice_score is None  # a variation is not voice-scored until it is chosen
     await db.commit()
     if doc_id is not None:
         try:
             enqueue_ingest(current.tenant_id, doc_id)
         except Exception:
             logger.exception("Could not queue content indexing")
+    # The winner is saved first: the voice judge is a model call and must not hold the lock.
+    piece = await rescore(db, current, user_id, content_id, voice=unscored)
+    out = await detail_out(db, piece)
+    await db.commit()
     return out
 
 
