@@ -74,6 +74,18 @@ export const STUB_BLOG = {
   keywords: ["cold brew"],
 };
 
+// SEO proposals for a blog post, and another version of a post (variations B to E).
+export const STUB_SUGGESTIONS = {
+  titles: ["Cold brew at home: a short guide"],
+  meta_descriptions: ["Learn how to make cold brew at home with a few simple steps and the right grind."],
+};
+export const STUB_VARIANT = {
+  title: "A bolder cold brew",
+  body: "## A bold start\n\nCold brew changes your morning.",
+  meta: { meta_description: "A bolder take on cold brew." },
+  keywords: [],
+};
+
 export const STUB_USAGE = { prompt_tokens: 321, completion_tokens: 123 };
 
 // A strategy is written in three model calls: the plan, then its tasks, then its calendar.
@@ -84,6 +96,9 @@ type Chat = { messages: { role: string; content: string }[] };
 /** The answer for whichever stage the prompt asks for. */
 function answerFor(chat: Chat): unknown {
   const prompt = chat.messages.map((m) => m.content).join(" ");
+  // Before the post branch below: a variation's prompt carries the platform's rules too.
+  if (prompt.includes("Propose up to 3 titles")) return STUB_SUGGESTIONS;
+  if (prompt.includes("Write another version of this")) return STUB_VARIANT;
   if (prompt.includes("Write 8 to 20 concrete tasks")) return STUB_TASKS;
   if (prompt.includes("Write a content calendar")) return STUB_CALENDAR;
   if (prompt.includes("Write an outline for a blog post")) return STUB_OUTLINE;
