@@ -41,15 +41,16 @@ endpoint) with per-call cost tracking and a monthly budget.
 | **Background jobs** | A `jobs` table with tenant isolation; job status, list and cancel endpoints; live progress over Server-Sent Events, opened with a 60-second single-use stream ticket |
 | **AI gateway (BYOM)** | Encrypted connections to OpenAI, Anthropic, Ollama or OpenAI-compatible endpoints; Test button with model listing; per-task routing with fallback (a connection that a route uses cannot be deleted until the routing changes; analysis defaults to temperature 0.3, other tasks to 0.7); native structured output with schema validation and repair; token streaming and embeddings in the provider adapters; retries and a deadline |
 | **Usage, cost and budget** | Every call recorded (tokens, latency, estimated cost); usage dashboard grouped by day, client, task or model; monthly budget with an 80% warning and an optional hard stop; pre-flight cost estimate |
-| **Strategy generation** | Monthly strategy per client (summary, objectives with KPIs, channels, risks, plus its tasks and 30-day calendar) grounded in retrieved knowledge, versioned, with the source chunks and the cost shown; figures the model quotes that were not in its input are flagged as warnings |
+| **Strategy generation** | Monthly strategy per client (summary, objectives with KPIs, channels, risks, plus its tasks and 30-day calendar) built from the client's audit, Google, social and competitor facts and retrieved knowledge, versioned, with the source chunks, the cost and a pre-flight estimate shown; it runs as a background job with live progress and can be cancelled; figures the model quotes that were not in its input are flagged as warnings. A manager approves one version per client and month, which supersedes the earlier one and puts it in the knowledge index; tasks (priority, hours, role, due date, dependencies) and calendar items can be edited |
+| **Content** | Blog posts (outline, then an 800 to 2000 word draft) and posts for LinkedIn, Facebook, Instagram and X within each platform's limits, written from a calendar item in one click or from a free-form brief, in the client's brand voice, with sources, cost and grounding warnings. A voice score (banned and required terms checked in code, plus a model judge), an SEO score (weighted checks on keyword use, headings, meta description, title length, readability, length and internal links), title and meta description proposals, and internal link suggestions from the client's own crawl; every score is shown with its reasons and is recomputed when the text changes. Up to five variations side by side with a winner and results typed in by hand. Draft, review, approved, published workflow (managers approve and publish); approved text goes into the knowledge index; export as Markdown or sanitised HTML |
 | **Audits** | Website audit: a polite same-site crawler (robots.txt, 1 request per second, 100 pages) behind an SSRF guard, on-page, link and redirect checks, a weighted 0 to 100 score with a fix for every finding, PageSpeed Insights (Core Web Vitals) and Lighthouse mobile-friendliness, history and a comparison with the previous audit. Social: per-platform CSV/JSON import (Facebook, Instagram, LinkedIn) with a preview and deterministic metrics. Competitors: up to 5 per client with on-page signals, sitemap cadence, TF-IDF keywords and topics, and a gap analysis. AI insights written on top of those numbers through the `analysis` route, and a per-client audit summary kept in the RAG index |
 | **Google** | Read-only OAuth for Analytics (GA4) and Search Console: tokens stored encrypted, a property and site chosen per client, 28 days of traffic and search numbers, the last good numbers kept when Google is unreachable, and a reconnect prompt when Google rejects the refresh token |
 | **Protection** | Per-user and per-tenant rate limits on strategy generation, uploads, re-index and search; structured JSON logs with request, tenant and job IDs and secret redaction |
 | **Onboarding** | A getting-started checklist on the dashboard (add a client, connect a model, generate a strategy) and a working New client button |
-| **Quality** | 592 API tests (96% coverage, 80% enforced in CI), 456 web unit tests, 8 Playwright end-to-end tests including WCAG 2.1 A and AA axe scans, database-level isolation tests, a retrieval hit-rate evaluation, a load smoke script, CI on every push |
+| **Quality** | 1022 API tests (97% coverage, 80% enforced in CI), 597 web unit tests, 10 Playwright end-to-end tests including WCAG 2.1 A and AA axe scans, database-level isolation tests, a retrieval hit-rate evaluation, a load smoke script, CI on every push |
 
-Not built yet (see the [roadmap](#15-status-and-roadmap)): content generation, calendar, Kanban
-board, PDF reports, WordPress/Trello/Asana integrations and notifications.
+Not built yet (see the [roadmap](#15-status-and-roadmap)): Kanban board and pushing tasks to it,
+PDF reports, WordPress/Trello/Asana integrations and notifications.
 
 ---
 
@@ -400,7 +401,10 @@ Registering creates an agency and makes you its **admin**. Roles are enforced on
 | View dashboard, clients, brand profiles, documents, strategies, search | yes | yes | yes |
 | Create, edit, archive clients; edit brand profile | yes | yes | no |
 | Add, re-index, delete knowledge documents | yes | yes | no |
-| Generate strategies | yes | yes | no |
+| Generate strategies; approve a strategy; edit its tasks and calendar | yes | yes | no |
+| Generate content and variations; run the SEO check; read everything | yes | yes | yes |
+| Edit own drafts and submit them (members); edit any unpublished piece | yes | yes | own drafts |
+| Approve, send back and publish content | yes | yes | no |
 | Manage AI connections and per-task routing | yes | yes | no |
 | View usage and budget; pre-flight estimate | yes | yes | no |
 | Set the monthly budget and hard stop | yes | no | no |
@@ -598,12 +602,19 @@ Notes on specific tables:
   tenant and job, which the SSE endpoint relays. `(tenant_id, idempotency_key)` is unique, so a
   retried POST returns the original job.
 - **`strategies.warnings`** lists figures the model quoted that were not in its input.
+- **`strategy_tasks`** and **`calendar_items`** belong to one strategy version, so each version
+  keeps its own plan.
+- **`content_pieces`** hold one blog or social post (type, platform, title, keyword, status,
+  the two scores, a snapshot of the sources, tokens and cost, warnings); the text lives in
+  **`content_variations`**, labelled A to E, one per label, one of them selected. A variation's
+  `meta` carries what goes with the text (meta description, hashtags, hook) and the saved
+  `voice` and `seo` reports that explain its scores; `result_notes` is typed by hand.
 - **`tenants`** also carry the white-label branding (logo URL, primary color, report footer).
 - **`usage_logs.cost_usd`** is `NULL` when no price is known for the model ("unpriced"). Spend is
   always summed from this table.
 - **`model_pricing`** is global (USD per million tokens). It is seeded with OpenAI `gpt-4o` and
   `gpt-4o-mini` and 13 Claude models by migrations; Ollama is priced at zero in code.
-- 21 Alembic migrations in `apps/api/alembic/versions/` define the schema, the `app_user` role,
+- 32 Alembic migrations in `apps/api/alembic/versions/` define the schema, the `app_user` role,
   the RLS policies and the seed prices.
 
 ---
@@ -797,6 +808,52 @@ sequenceDiagram
   the message (budget reached, no route, unpriced model under a hard stop, or a provider or schema
   failure), and the UI shows it with a link to **AI models** where relevant.
 
+### 9.5 Content
+
+```mermaid
+flowchart LR
+    CI["Calendar item<br/>or free-form brief"] --> J["Content job<br/>(202, SSE progress)"]
+    J --> D["Outline then draft (blog)<br/>or one post (social)"]
+    D --> V["Voice score<br/>rules + judge"]
+    V --> P["Piece with variation A<br/>status: draft"]
+    P --> S["SEO analysis<br/>score, proposals, links"]
+    P --> X["Variations B to E<br/>winner, results"]
+    P --> W["submit, approve, publish<br/>export"]
+    W --> K["Knowledge index<br/>(approved text)"]
+```
+
+- **Generation** is a background job like a strategy (`POST /clients/{id}/content`, `202`, a
+  `job_id`, progress over SSE, `Idempotency-Key`). A blog post is two `content` calls, an outline and
+  then the draft from it, and a draft outside 800 to 2000 words is asked again once with its word
+  count. A social post is one call that is given the platform's rules; one over the limit or with too
+  many hashtags is asked again, then cut on a word boundary with a warning. A link counts as 23
+  characters on X. Brand profile and sample text, banned and required terms, and the retrieved
+  sources are in every prompt as delimited data.
+- **Voice score** (`content/voice.py`, `content/judge.py`): banned and required terms are matched as
+  whole words in code, and the `analysis` model judges the free-text rules and the sample. They share
+  the score 60 to 40. With no judge model the score is the rules alone and says so; with no brand
+  profile there is no score. Scoring never fails a piece.
+- **SEO score** (`content/seo.py`): nine weighted checks for a blog post, three for a social post,
+  weights adding up to 100, each with a plain-words reason. The weights and thresholds are constants at
+  the top of the file. `POST /content/{id}/seo-analysis` also asks the model for titles and meta
+  descriptions and suggests internal links from the pages of the client's latest website audit (status
+  200, no redirect, not already linked), and saves the report with the piece.
+- **Scores follow the text.** Editing the text, title, keyword or meta description scores again: the
+  SEO score in code, and the voice score when the text changed. The edit is saved first, so the judge's
+  model call holds no lock, and its result is kept only if the text is still the one it judged.
+- **Variations** (`content/generator.py`, `api/v1/content_variations.py`): `POST /content/{id}/variations`
+  writes up to four more versions, each differing in its hook, tone or call to action, and keeps those
+  made if the model stops part way. Choosing a winner unmarks the old one in the same step under the
+  piece's lock, so two people choosing at once leave exactly one. The winner is the piece's text, so an
+  approved piece goes back to review, and the new text is scored. Results notes are typed by hand, by the
+  author or a manager, also after publishing.
+- **Workflow**: draft, review, approved, published. Members submit their own drafts; managers and
+  admins approve, send back and publish (the address of the published post can be recorded by hand).
+  Approved text is added to the client's knowledge index, and leaves it when the piece is edited or sent
+  back.
+- **Export**: Markdown with a front matter block, or an HTML page built by an allow-listed renderer and
+  shown in a sandboxed frame; generated text is never turned into HTML in the browser.
+
 ---
 
 ## 10. Frontend architecture
@@ -842,7 +899,7 @@ flowchart TB
 | **Navigation** | One declarative table in `lib/nav.ts` says which role sees which item; it mirrors the API's role checks |
 | **Forms** | react-hook-form with zod schemas; server errors are shown inline |
 | **UI** | shadcn/ui on Base UI, Tailwind 4, dark monochrome theme; every clickable shows a pointer cursor |
-| **Pages** | Dashboard (getting-started checklist for admins and managers, New client button, role-aware stat strip, recent clients), Clients list, Client page (Overview, Brand profile, Knowledge, Strategy tabs; strategies show grounding warnings), AI models (connections, per-task routing, budget), Usage (summary, daily cost chart, breakdowns), Team (admins: members, roles, invites), Agency (admins: name and white-label branding) |
+| **Pages** | Dashboard (getting-started checklist for admins and managers, New client button, role-aware stat strip, recent clients), Clients list, Client page (Overview, Brand profile, Knowledge, Strategy, Content, Audits, Social, Competitors, Analytics tabs; strategies and content show grounding warnings; a piece shows its scores with their reasons, SEO suggestions it applies in a click, and its variations side by side), AI models (connections, per-task routing, budget), Usage (summary, daily cost chart, breakdowns), Team (admins: members, roles, invites), Agency (admins: name and white-label branding) |
 | **Accessibility** | The Playwright suite scans the sign-in, register and app pages and the New client dialog with axe against WCAG 2.1 A and AA; in-text links are underlined and text meets the contrast ratio |
 
 The Knowledge tab follows indexing over those streams (`lib/api/job-stream.ts`), through the same
@@ -883,6 +940,19 @@ signed-in member of the agency; roles are listed in [section 7.4](#74-roles-and-
 | | `POST /clients/{id}/search` | any | Hybrid search |
 | Strategies | `POST /clients/{id}/strategies` | admin, manager | Queue a new version (`202`, `job_id`); accepts `Idempotency-Key` |
 | | `GET /clients/{id}/strategies`, `GET /strategies/{id}` | any | List, read |
+| | `POST /strategies/{id}/approve` | admin, manager | Approve a version; the earlier approved one is superseded |
+| | `GET /strategies/{id}/tasks`, `GET /strategies/{id}/calendar` | any | The version's tasks and 30-day calendar |
+| | `PATCH /strategy-tasks/{id}`, `PATCH /calendar-items/{id}` | admin, manager | Edit a task, or edit or move a calendar item |
+| Content | `POST /clients/{id}/content` | any | Queue a piece, from a calendar item or a brief (`202`, `job_id`); accepts `Idempotency-Key` |
+| | `GET /clients/{id}/content`, `GET /content/{id}` | any | List (filters, cursor paging), read with its variations |
+| | `PATCH /content/{id}` | author of a draft, admin, manager | Edit title, keyword, meta description or text; scores are recomputed |
+| | `POST /content/{id}/submit` | author, admin, manager | Send a draft for review |
+| | `POST /content/{id}/request-changes`, `/approve`, `/publish` | admin, manager | Review steps; publish accepts an optional address |
+| | `GET /content/{id}/export?format=md\|html` | any | Download the selected text |
+| | `POST /content/{id}/seo-analysis` | any | SEO score with reasons, title and meta proposals, internal links |
+| | `POST /content/{id}/variations` | author of a draft, admin, manager | Write 1 to 4 more variations |
+| | `POST /content/{id}/variations/{label}/select` | author of a draft, admin, manager | Mark the winner |
+| | `PATCH /content/{id}/variations/{label}` | author, admin, manager | Type in the results |
 | Jobs | `GET /jobs`, `GET /jobs/{id}` | any | List (paginated, filter by `status` and `type`), read |
 | | `DELETE /jobs/{id}` | admin, manager | Cancel a queued or running job |
 | | `GET /jobs/{id}/events?ticket=…` | ticket or bearer | Server-Sent Events: current state, then each change until done |
@@ -901,11 +971,11 @@ Errors are RFC 7807 `application/problem+json`: `{ "status", "title", "detail" }
 
 | Layer | Tooling | What it covers | Count |
 | --- | --- | --- | --- |
-| API unit and integration | pytest, real Postgres and Redis, real embeddings | auth, RBAC, tenants and branding, invites, clients, knowledge and retrieval, jobs and SSE, rate limits, AI connections and gateway, provider contracts (streaming and embeddings against recorded responses), budget, strategies and grounding, audit log, logging and redaction, prompt safety, SSRF guard, worker model registration | 592 tests (incl. isolation and eval), 96% coverage |
+| API unit and integration | pytest, real Postgres and Redis, real embeddings | auth, RBAC, tenants and branding, invites, clients, knowledge and retrieval, jobs and SSE, rate limits, AI connections and gateway, provider contracts (streaming and embeddings against recorded responses), budget, strategies and grounding, tasks and calendar, content (generation, platform limits, voice and SEO scores, variations, workflow, export), audit log, logging and redaction, prompt safety, SSRF guard, worker model registration | 592 tests (incl. isolation and eval), 96% coverage |
 | Database isolation | pytest as the non-owner role | forced RLS on every tenant table: own rows visible, other tenants' invisible, no-context default deny, cross-tenant insert/update/delete refused, pooled-connection safety | in `tests/isolation/` |
 | Static checks | ruff, mypy, ESLint, `tsc` | lint, types | CI gates |
-| Web unit | Vitest + Testing Library | components, hooks, schemas, nav rules, job streaming | 456 tests |
-| End to end | Playwright (Chromium) against the full stack and a stub LLM | AI models and usage; budget warning, hard stop and recovery; client section with knowledge; strategy with sources and cost; dashboard checklist and agency settings; live indexing progress; WCAG 2.1 A and AA axe scans | 8 tests |
+| Web unit | Vitest + Testing Library | components, hooks, schemas, nav rules, job streaming | 597 tests |
+| End to end | Playwright (Chromium) against the full stack and a stub LLM | AI models and usage; budget warning, hard stop and recovery; client section with knowledge; strategy with sources and cost; calendar item to content and the content workflow; dashboard checklist and agency settings; live indexing progress; WCAG 2.1 A and AA axe scans | 10 tests |
 | Load smoke | `apps/api/scripts/load_smoke.py` | 50 concurrent users on read endpoints plus 5 concurrent indexing jobs; p95 target 300 ms | run by hand |
 | Retrieval quality | `rag_eval` | hit rate at k on a golden question set | runs inside pytest |
 
@@ -1036,7 +1106,7 @@ Notes:
 
 ## 15. Status and roadmap
 
-The SRS delivers the product in six phases. Phase 2 (the AI core) is complete and reviewed, and Phase 3 (the audit engine) is complete.
+The SRS delivers the product in six phases. Phases 1 to 4 are complete: the foundation, the AI core, the audit engine and the generators.
 
 ```mermaid
 flowchart LR
@@ -1046,7 +1116,7 @@ flowchart LR
     p4 --> p5["Phase 5<br/>Collaboration and reports<br/>Kanban, real time, PDF,<br/>WordPress, Trello, Asana"]
     p5 --> p6["Phase 6<br/>Polish<br/>seed data, accessibility,<br/>performance, docs, demo"]
     classDef done fill:#1f6f43,stroke:#14502f,color:#ffffff
-    class p1,p2,p3 done
+    class p1,p2,p3,p4 done
 ```
 
 | Phase | Focus | State |
@@ -1054,19 +1124,25 @@ flowchart LR
 | 1. Foundation | Monorepo, Compose stack, auth, tenants, RBAC, RLS, isolation tests, CI | Done (deployment not done) |
 | 2. AI core | AI gateway and BYOM UI, RAG ingestion and retrieval, usage tracking | Done: a strategy runs on the user's own key with sources and cost recorded |
 | 3. Audit engine | Crawler, SEO checks, PageSpeed, social import, competitors, Google OAuth | Done: website, social and competitor audits with AI insights, Google Analytics and Search Console, and audit results in the client's RAG index |
-| 4. Generators | Tasks, 30-day calendar, content, variations, SEO scoring, SSE progress | In progress: strategy versions and approval, the facts-based strategy and its background job with progress, cancel and cost estimate are done; tasks, calendar, content, variations and SEO scoring are not started |
+| 4. Generators | Tasks, 30-day calendar, content, variations, SEO scoring, SSE progress | Done: audit to strategy to calendar to content works end to end, with sources and cost shown at each step; WordPress publishing and pushing tasks to the board are Phase 5 |
 | 5. Collaboration and reports | Kanban, real-time, analytics, PDF reports, WordPress, Trello, Asana | Not started |
 | 6. Polish | Seed data, accessibility, performance, docs, pitch | Not started (axe accessibility checks and a load smoke test already exist) |
 
 **Known gaps in what exists**
 
-- Not built: notifications.
+- Not yet checked by hand: demo steps 5 and 6 with a real model key, and the new content screens at 360 px wide and in a browser axe scan (the existing end-to-end tests do not cover scores, SEO suggestions or variations).
+- Not built: notifications, and pushing strategy tasks to a Kanban board (FR-STR-05, Phase 5).
+- Content is not published to WordPress yet (FR-CON-07, Phase 5): a manager marks it published and may record the address by hand. Variation results are typed in, not imported or charted.
+- A new variation is scored when it is chosen as the winner, not when it is written, so the others show no score; the judge costs one model call each time a text edit changes the text.
+- Variations are written inside the request (one model call each), so four blog variations can take a minute; they are not a background job.
+- Internal link suggestions cover the pages of the client's latest website audit, which a crawl caps at 100. A link is added at the end of the text, not at the best place in it.
+- Past content and approved strategies are searchable but retrieval does not rank them above other sources (the plan left this to a decision).
 - While the Google Cloud app is in Testing mode, Google expires refresh tokens after about 7
   days; the Analytics tab then asks an admin to reconnect and keeps showing the last numbers.
 - Automatic brand profile indexing does not create a job, so that document is polled.
 - Rate limits allow requests when Redis is unreachable, by design.
 - Knowledge auto-indexes the brand profile, audit summaries and approved strategies through
-  `rag.auto_docs.sync_auto_document`; approved content will use the same helper when it arrives.
+  `rag.auto_docs.sync_auto_document`, and approved content does too.
 - Tenants cannot yet enter their own model prices; models without a seeded price are "unpriced".
 - No deployment configuration is included yet (local Docker Compose only).
 
