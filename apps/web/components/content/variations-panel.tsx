@@ -77,7 +77,15 @@ function Card({
         {angle && <span className="text-xs text-muted-foreground">Differs in its {angle}</span>}
       </div>
       {title && <p className="text-sm font-medium">{title}</p>}
-      <p className="max-h-64 overflow-auto whitespace-pre-wrap break-words text-sm">{variation.body}</p>
+      {/* Focusable so the scrolling text can be read with the keyboard alone. */}
+      <div
+        role="region"
+        aria-label={`Wording of variation ${variation.label}`}
+        tabIndex={0}
+        className="max-h-64 overflow-auto whitespace-pre-wrap break-words text-sm"
+      >
+        {variation.body}
+      </div>
       {warnings.length > 0 && (
         <ul className="list-disc pl-5 text-xs text-muted-foreground">
           {warnings.map((w) => (
