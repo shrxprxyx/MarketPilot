@@ -47,7 +47,7 @@ endpoint) with per-call cost tracking and a monthly budget.
 | **Google** | Read-only OAuth for Analytics (GA4) and Search Console: tokens stored encrypted, a property and site chosen per client, 28 days of traffic and search numbers, the last good numbers kept when Google is unreachable, and a reconnect prompt when Google rejects the refresh token |
 | **Protection** | Per-user and per-tenant rate limits on strategy generation, uploads, re-index and search; structured JSON logs with request, tenant and job IDs and secret redaction |
 | **Onboarding** | A getting-started checklist on the dashboard (add a client, connect a model, generate a strategy) and a working New client button |
-| **Quality** | 1022 API tests (97% coverage, 80% enforced in CI), 597 web unit tests, 10 Playwright end-to-end tests including WCAG 2.1 A and AA axe scans, database-level isolation tests, a retrieval hit-rate evaluation, a load smoke script, CI on every push |
+| **Quality** | 1022 API tests (97% coverage, 80% enforced in CI), 597 web unit tests, 11 Playwright end-to-end tests including WCAG 2.1 A and AA axe scans, database-level isolation tests, a retrieval hit-rate evaluation, a load smoke script, CI on every push |
 
 Not built yet (see the [roadmap](#15-status-and-roadmap)): Kanban board and pushing tasks to it,
 PDF reports, WordPress/Trello/Asana integrations and notifications.
@@ -975,7 +975,7 @@ Errors are RFC 7807 `application/problem+json`: `{ "status", "title", "detail" }
 | Database isolation | pytest as the non-owner role | forced RLS on every tenant table: own rows visible, other tenants' invisible, no-context default deny, cross-tenant insert/update/delete refused, pooled-connection safety | in `tests/isolation/` |
 | Static checks | ruff, mypy, ESLint, `tsc` | lint, types | CI gates |
 | Web unit | Vitest + Testing Library | components, hooks, schemas, nav rules, job streaming | 597 tests |
-| End to end | Playwright (Chromium) against the full stack and a stub LLM | AI models and usage; budget warning, hard stop and recovery; client section with knowledge; strategy with sources and cost; calendar item to content and the content workflow; dashboard checklist and agency settings; live indexing progress; WCAG 2.1 A and AA axe scans | 10 tests |
+| End to end | Playwright (Chromium) against the full stack and a stub LLM | AI models and usage; budget warning, hard stop and recovery; client section with knowledge; strategy with sources and cost; calendar item to content and the content workflow; dashboard checklist and agency settings; live indexing progress; WCAG 2.1 A and AA axe scans; scores with reasons, SEO suggestions and variations, with an axe scan and a 360 px check | 11 tests |
 | Load smoke | `apps/api/scripts/load_smoke.py` | 50 concurrent users on read endpoints plus 5 concurrent indexing jobs; p95 target 300 ms | run by hand |
 | Retrieval quality | `rag_eval` | hit rate at k on a golden question set | runs inside pytest |
 
@@ -1130,7 +1130,7 @@ flowchart LR
 
 **Known gaps in what exists**
 
-- Not yet checked by hand: demo steps 5 and 6 with a real model key, and the new content screens at 360 px wide and in a browser axe scan (the existing end-to-end tests do not cover scores, SEO suggestions or variations).
+- Not yet checked by hand: demo steps 5 and 6 with a real model key. The end-to-end tests use a stub model.
 - Not built: notifications, and pushing strategy tasks to a Kanban board (FR-STR-05, Phase 5).
 - Content is not published to WordPress yet (FR-CON-07, Phase 5): a manager marks it published and may record the address by hand. Variation results are typed in, not imported or charted.
 - A new variation is scored when it is chosen as the winner, not when it is written, so the others show no score; the judge costs one model call each time a text edit changes the text.
