@@ -17,6 +17,7 @@ import { Select } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ApiError } from "@/lib/api/problem";
 import type { Role } from "@/lib/auth/session-store";
+import { monthBounds } from "@/lib/month";
 import {
   useStrategyTasks,
   useUpdateTask,
@@ -28,13 +29,6 @@ import {
 const PRIORITIES: Priority[] = ["p1", "p2", "p3", "p4"];
 const ROLES: Role[] = ["admin", "manager", "member"];
 const LABEL = "font-mono text-[11px] uppercase tracking-[0.14em] text-muted-foreground";
-
-// The first and last day of "YYYY-MM", for the date field's limits.
-function monthBounds(month: string) {
-  const [year, number] = month.split("-").map(Number);
-  const last = new Date(year, number, 0).getDate();
-  return { min: `${month}-01`, max: `${month}-${String(last).padStart(2, "0")}` };
-}
 
 function TaskEditor({
   task,

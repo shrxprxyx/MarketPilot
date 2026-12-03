@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useState } from "react";
 import { Field, FormError } from "@/components/auth/auth-card";
 import { SpendBar } from "@/components/budget/spend-bar";
+import { StrategyCalendar } from "@/components/strategy/strategy-calendar";
 import { StrategyTasks } from "@/components/strategy/strategy-tasks";
 import { StrategyView } from "@/components/strategy/strategy-view";
 import { Badge } from "@/components/ui/badge";
@@ -220,6 +221,13 @@ export function StrategySection({ clientId }: { clientId: string }) {
           )}
           {shown && (
             <StrategyTasks
+              strategyId={shown.id}
+              month={shown.month}
+              canEdit={canWrite && shown.status !== "superseded"}
+            />
+          )}
+          {shown && (
+            <StrategyCalendar
               strategyId={shown.id}
               month={shown.month}
               canEdit={canWrite && shown.status !== "superseded"}

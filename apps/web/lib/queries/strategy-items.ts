@@ -41,3 +41,47 @@ export function useUpdateTask(strategyId: string) {
     onSuccess: () => qc.invalidateQueries({ queryKey: ["strategy-tasks", strategyId] }),
   });
 }
+
+export const CHANNELS = ["blog", "linkedin", "facebook", "instagram", "x", "email"] as const;
+export type CalendarChannel = (typeof CHANNELS)[number];
+export const ITEM_STATUSES = ["planned", "drafted", "published"] as const;
+export type ItemStatus = (typeof ITEM_STATUSES)[number];
+
+export type CalendarItem = {
+  id: string;
+  strategy_id: string;
+  position: number;
+  publish_date: string; // YYYY-MM-DD, inside the strategy's month
+  channel: CalendarChannel;
+  format: string;
+  topic: string;
+  target_keyword: string;
+  call_to_action: string;
+  funnel_stage: string;
+  status: ItemStatus;
+};
+
+export type CalendarPatch = Partial<
+  Pick<CalendarItem, "publish_date" | "channel" | "topic" | "status">
+>;
+
+export function useStrategyCalendar(strategyId: string) {
+  return useQuery({
+    queryKey: ["strategy-calendar", strategyId],
+    queryFn: async () =>
+      (await apiFetch<{ items: CalendarItem[] }>(`/strategies/${strategyId}/calendar`)).items,
+  });
+}
+
+/** Moves an item or changes its channel, topic or status; refused on a superseded version. */
+export function useUpdateCalendarItem(strategyId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, patch }: { id: string; patch: CalendarPatch }) =>
+      apiFetch<CalendarItem>(`/calendar-items/${id}`, {
+        method: "PATCH",
+        body: JSON.stringify(patch),
+      }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["strategy-calendar", strategyId] }),
+  });
+}

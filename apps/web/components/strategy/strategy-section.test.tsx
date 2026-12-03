@@ -42,6 +42,12 @@ vi.mock("@/components/strategy/strategy-tasks", () => ({
   ),
 }));
 
+vi.mock("@/components/strategy/strategy-calendar", () => ({
+  StrategyCalendar: (p: { strategyId: string; month: string; canEdit: boolean }) => (
+    <div data-testid="calendar">{`${p.strategyId} ${p.month} canEdit=${p.canEdit}`}</div>
+  ),
+}));
+
 let list: { data?: unknown[]; isLoading: boolean; isError: boolean } = {
   data: [strategy()],
   isLoading: false,
@@ -455,6 +461,21 @@ describe("cancelling a generation", () => {
     await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
     expect(cancel).toHaveBeenCalledTimes(1);
     expect(await screen.findByRole("button", { name: "Cancelling…" })).toBeDisabled();
+  });
+});
+
+describe("calendar of the shown version", () => {
+  it("is editable for a manager, read-only for a member and on a superseded version", () => {
+    as("manager");
+    const { rerender } = render(<StrategySection clientId="c1" />);
+    expect(screen.getByTestId("calendar")).toHaveTextContent("s1 2026-12 canEdit=true");
+    as("member");
+    rerender(<StrategySection clientId="c1" />);
+    expect(screen.getByTestId("calendar")).toHaveTextContent("canEdit=false");
+    as("manager");
+    setList([strategy({ status: "superseded" })]);
+    rerender(<StrategySection clientId="c1" />);
+    expect(screen.getByTestId("calendar")).toHaveTextContent("canEdit=false");
   });
 });
 

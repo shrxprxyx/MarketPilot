@@ -39,6 +39,17 @@ test("strategy runs on the tenant's own model with sources and cost", async ({ p
     await expect(panel.getByText("No knowledge documents were used")).toBeVisible();
     // The second stage's tasks come with the version.
     await expect(panel.getByText(STUB_TASKS.tasks[0].title)).toBeVisible();
+    // The third stage's calendar comes with it. Move its item with the date field, which is
+    // also the keyboard way to do it.
+    const calendarMonth = await page.getByLabel("Month").inputValue();
+    await panel.getByRole("button", { name: "email Launch week" }).click();
+    await page.getByLabel("Publish date").fill(`${calendarMonth}-10`);
+    await page.getByRole("button", { name: "Save item" }).click();
+    await expect(
+      panel
+        .getByRole("listitem", { name: /^\w+ 10, 1 item$/ })
+        .getByRole("button", { name: "email Launch week" }),
+    ).toBeVisible();
 
     // Add knowledge and wait for the worker to index it.
     await page.getByRole("tab", { name: "Knowledge" }).click();
