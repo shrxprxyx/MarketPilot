@@ -49,6 +49,8 @@ vi.mock("@/components/content/content-detail", async (orig) => ({
     </div>
   ),
 }));
+let search = "";
+vi.mock("next/navigation", () => ({ useSearchParams: () => new URLSearchParams(search) }));
 const toastSuccess = vi.fn();
 vi.mock("sonner", () => ({ toast: { success: (...a: unknown[]) => toastSuccess(...a), error: vi.fn() } }));
 
@@ -64,6 +66,7 @@ const loaded = (items: unknown[], over = {}) => ({
 
 beforeEach(() => {
   list = loaded([piece()]);
+  search = "";
   filtersSeen.length = 0;
   [fetchNextPage, generate, cancel, toastSuccess].forEach((m) => m.mockReset());
   pending = false;
@@ -240,6 +243,13 @@ describe("the list", () => {
     await userEvent.click(screen.getByRole("button", { name: "back" }));
     expect(screen.getByLabelText("Topic")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Launch post" })).toBeInTheDocument();
+  });
+
+  it("opens the piece named in the address, such as a draft just written from the calendar", () => {
+    search = "tab=content&piece=ct5";
+    view();
+    expect(screen.getByText("detail-panel ct5")).toBeInTheDocument();
+    expect(screen.queryByLabelText("Topic")).not.toBeInTheDocument();
   });
 
   it("loads more when there is another page", async () => {

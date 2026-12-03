@@ -35,6 +35,7 @@ export function ClientPage({ id }: { id: string }) {
   const { data: client, isLoading, error } = useClient(id);
   // Google sends the browser back here with ?tab=analytics after connecting.
   const requestedTab = useSearchParams()?.get("tab") ?? "";
+  const initialTab = TABS.includes(requestedTab) ? requestedTab : "overview";
 
   if (isLoading) {
     return <Skeleton data-testid="client-skeleton" className="h-40 w-full max-w-4xl" />;
@@ -73,7 +74,9 @@ export function ClientPage({ id }: { id: string }) {
         </div>
       </header>
 
-      <Tabs defaultValue={TABS.includes(requestedTab) ? requestedTab : "overview"}>
+      {/* Keyed by the tab in the address, so following a link to another tab (such as the draft
+          written from a calendar item) opens it; clicking tabs does not touch the address. */}
+      <Tabs key={initialTab} defaultValue={initialTab}>
         <TabsList variant="line">
           <TabsTrigger value="overview">Overview</TabsTrigger>
           <TabsTrigger value="brand">Brand profile</TabsTrigger>

@@ -127,6 +127,32 @@ describe("useGenerateContent", () => {
     expect(JSON.parse(String(posts()[0].init?.body))).toEqual({ calendar_item_id: "i1" });
   });
 
+  it("marks the calendar item drafted when written from one, by refreshing that strategy's calendar", async () => {
+    const qc = new QueryClient();
+    qc.setQueryData(["strategy-calendar", "s1"], [{ id: "i1", status: "planned" }]);
+    const wrap = ({ children }: { children: React.ReactNode }) => (
+      <QueryClientProvider client={qc}>{children}</QueryClientProvider>
+    );
+    const { result } = renderHook(() => useGenerateContent("c1", "s1"), { wrapper: wrap });
+    await act(async () => {
+      await result.current.mutateAsync({ calendar_item_id: "i1" });
+    });
+    expect(qc.getQueryState(["strategy-calendar", "s1"])?.isInvalidated).toBe(true);
+  });
+
+  it("leaves a calendar alone when the piece did not come from one", async () => {
+    const qc = new QueryClient();
+    qc.setQueryData(["strategy-calendar", "s1"], []);
+    const wrap = ({ children }: { children: React.ReactNode }) => (
+      <QueryClientProvider client={qc}>{children}</QueryClientProvider>
+    );
+    const { result } = renderHook(() => useGenerateContent("c1"), { wrapper: wrap });
+    await act(async () => {
+      await result.current.mutateAsync(SOCIAL);
+    });
+    expect(qc.getQueryState(["strategy-calendar", "s1"])?.isInvalidated).toBe(false);
+  });
+
   it("refetches the list once the piece exists", async () => {
     const { result } = renderHook(
       () => ({ list: useContentList("c1", { status: "", type: "" }), gen: useGenerateContent("c1") }),

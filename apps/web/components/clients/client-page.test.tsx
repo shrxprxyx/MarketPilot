@@ -69,6 +69,15 @@ describe("ClientPage", () => {
     expect(screen.getByText("content-panel c1")).toBeInTheDocument();
   });
 
+  it("follows a link to another tab, such as the draft written from a calendar item", () => {
+    const { rerender } = render(<ClientPage id="c1" />);
+    expect(screen.getByRole("tab", { name: "Overview" })).toHaveAttribute("aria-selected", "true");
+    search = "tab=content&piece=ct9";
+    rerender(<ClientPage id="c1" />);
+    expect(screen.getByRole("tab", { name: "Content" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByText("content-panel c1")).toBeInTheDocument();
+  });
+
   it("ignores a tab name it does not know", () => {
     search = "tab=nonsense";
     render(<ClientPage id="c1" />);

@@ -103,8 +103,11 @@ export type ContentRequest =
 // component so that leaving the tab and trying again still counts as the same request.
 const pendingKeys = new Map<string, string>();
 
-/** Starts a content job and resolves with the new piece once the job has finished. */
-export function useGenerateContent(clientId: string) {
+/**
+ * Starts a content job and resolves with the new piece once the job has finished. When it is
+ * written from a calendar item, pass that item's strategy: the item becomes `drafted`.
+ */
+export function useGenerateContent(clientId: string, strategyId?: string) {
   const qc = useQueryClient();
   const [progress, setProgress] = useState<GenerationProgress | null>(null);
   const [jobId, setJobId] = useState<string | null>(null);
@@ -135,7 +138,10 @@ export function useGenerateContent(clientId: string) {
       }
       return apiFetch<ContentDetail>(`/content/${contentId}`);
     },
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["content", clientId] }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["content", clientId] });
+      if (strategyId) qc.invalidateQueries({ queryKey: ["strategy-calendar", strategyId] });
+    },
     onSettled: () => {
       setProgress(null);
       setJobId(null);

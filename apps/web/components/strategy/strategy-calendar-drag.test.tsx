@@ -70,7 +70,7 @@ beforeEach(() => {
 });
 
 const view = (canEdit = true) =>
-  render(<StrategyCalendar strategyId="s1" month="2026-12" canEdit={canEdit} />);
+  render(<StrategyCalendar strategyId="s1" clientId="c1" month="2026-12" canEdit={canEdit} />);
 const drop = (id: string, over: string | null) =>
   act(async () => {
     onDragEnd?.({ active: { id }, over: over ? { id: over } : null });

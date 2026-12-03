@@ -10,6 +10,8 @@ import {
   useSensors,
   type DragEndEvent,
 } from "@dnd-kit/core";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { FormError } from "@/components/auth/auth-card";
 import { Button } from "@/components/ui/button";
@@ -27,6 +29,7 @@ import { Select } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ApiError } from "@/lib/api/problem";
 import { monthBounds, monthWeeks } from "@/lib/month";
+import { PLATFORM_LABELS, useGenerateContent, type SocialPlatform } from "@/lib/queries/content";
 import {
   CHANNELS,
   ITEM_STATUSES,
@@ -49,15 +52,119 @@ const dayName = (month: string, day: number) => {
   });
 };
 
+/** Writes the item as a piece of content (FR-CON-06), open to every role that can read it. */
+function WriteThis({
+  item,
+  clientId,
+  strategyId,
+  onClose,
+}: {
+  item: CalendarItem;
+  clientId: string;
+  strategyId: string;
+  onClose: () => void;
+}) {
+  const router = useRouter();
+  const generate = useGenerateContent(clientId, strategyId);
+  const [madeId, setMadeId] = useState<string | null>(null);
+  const [cancelling, setCancelling] = useState(false);
+  const [error, setError] = useState<{ status: number; detail: string } | null>(null);
+
+  // Email has no content type yet; the API refuses it, so the button is not offered.
+  if (item.channel === "email") {
+    return (
+      <p className="text-sm text-muted-foreground">Email items can&apos;t be written here yet.</p>
+    );
+  }
+  const kind =
+    item.channel === "blog"
+      ? "blog post"
+      : `${PLATFORM_LABELS[item.channel as SocialPlatform]} post`;
+
+  async function write() {
+    setError(null);
+    setMadeId(null);
+    setCancelling(false);
+    try {
+      const made = await generate.mutateAsync({ calendar_item_id: item.id });
+      setMadeId(made.id);
+    } catch (e) {
+      setError(
+        e instanceof ApiError
+          ? { status: e.status, detail: e.detail }
+          : { status: 0, detail: "Something went wrong. Please try again." },
+      );
+    }
+  }
+
+  async function stop() {
+    setCancelling(true);
+    try {
+      await generate.cancel();
+    } catch {
+      setCancelling(false); // the job may have just finished; its own result shows next
+    }
+  }
+
+  return (
+    <div className="flex flex-col gap-2 border-t pt-3">
+      <div className="flex flex-wrap items-center gap-3">
+        <Button type="button" disabled={generate.isPending} onClick={write}>
+          {generate.isPending ? "Writing…" : `Write this ${kind}`}
+        </Button>
+        {generate.isPending && (
+          <Button type="button" variant="outline" disabled={cancelling} onClick={stop}>
+            {cancelling ? "Stopping…" : "Stop writing"}
+          </Button>
+        )}
+        {madeId && (
+          <Button
+            type="button"
+            variant="outline"
+            onClick={() => {
+              onClose();
+              router.push(`/clients/${clientId}?tab=content&piece=${madeId}`);
+            }}
+          >
+            Open the draft
+          </Button>
+        )}
+      </div>
+      <div role="status" className="text-sm text-muted-foreground">
+        {generate.isPending &&
+          (generate.progress
+            ? `${generate.progress.message ?? "Working"} (${generate.progress.progress}%)`
+            : "Writing the draft. A blog post can take up to a minute.")}
+        {madeId && "Draft ready. It is in the Content tab."}
+      </div>
+      {error && (
+        <div className="flex flex-col gap-2">
+          <FormError message={error.detail} />
+          {error.status === 409 && (
+            <Link
+              href="/settings/ai"
+              className="w-fit text-sm underline underline-offset-4 hover:text-foreground"
+            >
+              Open AI models
+            </Link>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function ItemDialog({
   item,
   month,
+  clientId,
   strategyId,
   canEdit,
   onClose,
 }: {
   item: CalendarItem;
   month: string;
+  clientId: string;
   strategyId: string;
   canEdit: boolean;
   onClose: () => void;
@@ -101,6 +208,7 @@ function ItemDialog({
           <span className="text-muted-foreground">Call to action: </span>
           {item.call_to_action}
         </p>
+        <WriteThis item={item} clientId={clientId} strategyId={strategyId} onClose={onClose} />
         {canEdit ? (
           <form noValidate onSubmit={save} className="flex flex-col gap-4">
             <div className="flex flex-col gap-2">
@@ -248,10 +356,12 @@ const SCREEN_READER = {
  */
 export function StrategyCalendar({
   strategyId,
+  clientId,
   month,
   canEdit,
 }: {
   strategyId: string;
+  clientId: string;
   month: string;
   canEdit: boolean;
 }) {
@@ -364,6 +474,7 @@ export function StrategyCalendar({
           key={open.id}
           item={open}
           month={month}
+          clientId={clientId}
           strategyId={strategyId}
           canEdit={canEdit}
           onClose={() => setOpen(null)}

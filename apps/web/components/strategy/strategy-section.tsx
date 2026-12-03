@@ -229,6 +229,7 @@ export function StrategySection({ clientId }: { clientId: string }) {
           {shown && (
             <StrategyCalendar
               strategyId={shown.id}
+              clientId={clientId}
               month={shown.month}
               canEdit={canWrite && shown.status !== "superseded"}
             />

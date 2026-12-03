@@ -2,6 +2,7 @@
 
 import { zodResolver } from "@hookform/resolvers/zod";
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import { useState } from "react";
 import { useForm, useWatch } from "react-hook-form";
 import { toast } from "sonner";
@@ -282,7 +283,8 @@ function List({ clientId, onOpen }: { clientId: string; onOpen: (id: string) => 
 }
 
 export function ContentSection({ clientId }: { clientId: string }) {
-  const [openId, setOpenId] = useState<string | null>(null);
+  // A piece named in the address (?piece=...) opens straight away, such as a draft just written.
+  const [openId, setOpenId] = useState<string | null>(useSearchParams()?.get("piece") ?? null);
   if (openId) return <ContentDetailView contentId={openId} onBack={() => setOpenId(null)} />;
   return (
     <section className="flex max-w-4xl flex-col gap-10">

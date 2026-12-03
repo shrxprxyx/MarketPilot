@@ -6,7 +6,10 @@ export const STUB_PLAN = {
   objectives: [
     { title: "More subscribers", kpis: [{ name: "New subscribers", target: "200" }] },
   ],
-  channels: [{ name: "Email", rationale: "Highest retention." }],
+  channels: [
+    { name: "Email", rationale: "Highest retention." },
+    { name: "LinkedIn", rationale: "Where buyers read." },
+  ],
   risks: [{ risk: "Supply delays", mitigation: "Buffer stock." }],
 };
 
@@ -35,6 +38,16 @@ export const STUB_CALENDAR = {
       target_keyword: "coffee",
       call_to_action: "Subscribe",
       funnel_stage: "awareness",
+    },
+    // A channel that can be written as content, for "Write this" on a calendar item.
+    {
+      day: 5,
+      channel: "linkedin",
+      format: "post",
+      topic: "Roastery open day",
+      target_keyword: "coffee",
+      call_to_action: "Book a visit",
+      funnel_stage: "consideration",
     },
   ],
 };
