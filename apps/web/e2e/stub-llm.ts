@@ -42,7 +42,10 @@ export const STUB_CALENDAR = {
 // Content: a social post, and a blog post written in two calls (an outline, then the draft).
 export const STUB_POST = {
   title: "Launch post",
-  body: "Fresh beans are here. Come and taste the difference #coffee",
+  // Hostile markup, as a model might copy it from a document: it must only ever be text.
+  body:
+    "Fresh beans are here. <script>window.top.pwned = 1</script>" +
+    '<img src=x onerror="window.top.pwned = 1"> Come and taste the difference #coffee',
   meta: { hashtags: ["#coffee"] },
   keywords: [],
 };

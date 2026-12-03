@@ -48,7 +48,8 @@ async function doRefresh(): Promise<boolean> {
   }
 }
 
-export async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
+/** One request with the session's token, refreshed once if the API says it has expired. */
+async function authed(path: string, init?: RequestInit): Promise<Response> {
   let res = await send(path, init, useSession.getState().accessToken);
   if (res.status === 401) {
     if (!(await refreshSession())) {
@@ -56,7 +57,21 @@ export async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> 
     }
     res = await send(path, init, useSession.getState().accessToken);
   }
-  return readJson<T>(res);
+  return res;
+}
+
+export async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
+  return readJson<T>(await authed(path, init));
+}
+
+/** A text answer, such as an exported file, with the name the API gave it (if any). */
+export async function apiFetchText(
+  path: string,
+): Promise<{ text: string; filename: string | null }> {
+  const res = await authed(path);
+  if (!res.ok) throw await parseProblem(res);
+  const named = /filename="([^"]+)"/.exec(res.headers.get("content-disposition") ?? "");
+  return { text: await res.text(), filename: named?.[1] ?? null };
 }
 
 export async function signIn(

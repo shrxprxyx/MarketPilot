@@ -40,6 +40,15 @@ vi.mock("@/lib/queries/content", async (orig) => ({
     cancel: () => cancel(),
   }),
 }));
+vi.mock("@/components/content/content-detail", async (orig) => ({
+  ...(await orig<typeof import("@/components/content/content-detail")>()),
+  ContentDetailView: ({ contentId, onBack }: { contentId: string; onBack: () => void }) => (
+    <div>
+      detail-panel {contentId}
+      <button onClick={onBack}>back</button>
+    </div>
+  ),
+}));
 const toastSuccess = vi.fn();
 vi.mock("sonner", () => ({ toast: { success: (...a: unknown[]) => toastSuccess(...a), error: vi.fn() } }));
 
@@ -220,6 +229,17 @@ describe("the list", () => {
     list = { isLoading: false, isError: true };
     rerender(<ContentSection clientId="c1" />);
     expect(screen.getByText(/couldn.t load the content/i)).toBeInTheDocument();
+  });
+
+  it("opens a piece when its title is clicked, and comes back to the list", async () => {
+    list = loaded([piece(), piece({ id: "ct2", title: "Second post" })]);
+    view();
+    await userEvent.click(screen.getByRole("button", { name: "Second post" }));
+    expect(screen.getByText("detail-panel ct2")).toBeInTheDocument();
+    expect(screen.queryByLabelText("Topic")).not.toBeInTheDocument(); // the list gives way to it
+    await userEvent.click(screen.getByRole("button", { name: "back" }));
+    expect(screen.getByLabelText("Topic")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Launch post" })).toBeInTheDocument();
   });
 
   it("loads more when there is another page", async () => {

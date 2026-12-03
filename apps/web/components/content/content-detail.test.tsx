@@ -1,0 +1,385 @@
+import { render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { ContentDetailView } from "@/components/content/content-detail";
+import { ApiError } from "@/lib/api/problem";
+
+type Role = "admin" | "manager" | "member";
+let me: { user_id: string; role: Role } | null;
+vi.mock("@/lib/auth/session-store", () => ({
+  useSession: (sel: (s: unknown) => unknown) => sel({ me }),
+}));
+
+const piece = (over = {}) => ({
+  id: "ct1",
+  client_id: "c1",
+  calendar_item_id: null,
+  strategy_id: null,
+  type: "blog",
+  platform: null,
+  title: "Cold brew at home",
+  status: "draft",
+  target_keyword: "cold brew",
+  seo_score: null,
+  voice_score: null,
+  created_by: "author",
+  created_at: "2026-12-01T10:00:00Z",
+  outline: null,
+  published_url: null,
+  published_at: null,
+  approved_by: null,
+  approved_at: null,
+  sources: [] as { chunk_id: string; document_title: string; excerpt: string }[],
+  warnings: [] as string[],
+  provider: "openai",
+  model_used: "gpt-4o-mini",
+  tokens_in: 2000,
+  tokens_out: 1000,
+  cost_usd: "0.0009" as string | null,
+  variations: [
+    { id: "v1", label: "A", body: "## Intro\n\nSteep it slowly.", meta: {}, is_selected: true, result_notes: null },
+  ],
+  ...over,
+});
+
+let query: { data?: unknown; isLoading: boolean; isError: boolean };
+let preview: { data?: string; isLoading: boolean; isError: boolean };
+const update = vi.fn();
+const act = vi.fn();
+const previewEnabled = vi.fn();
+vi.mock("@/lib/queries/content", async (orig) => ({
+  ...(await orig<typeof import("@/lib/queries/content")>()),
+  useContent: () => query,
+  useUpdateContent: () => ({ mutateAsync: (...a: unknown[]) => update(...a), isPending: false }),
+  useContentAction: () => ({ mutateAsync: (...a: unknown[]) => act(...a), isPending: false }),
+  useContentPreview: (_id: string, enabled: boolean) => {
+    previewEnabled(enabled);
+    return preview;
+  },
+}));
+const download = vi.fn();
+vi.mock("@/lib/api/content-export", () => ({
+  downloadContent: (...a: unknown[]) => download(...a),
+}));
+const toastSuccess = vi.fn();
+const toastError = vi.fn();
+vi.mock("sonner", () => ({
+  toast: { success: (...a: unknown[]) => toastSuccess(...a), error: (...a: unknown[]) => toastError(...a) },
+}));
+
+const onBack = vi.fn();
+const view = () => render(<ContentDetailView contentId="ct1" onBack={onBack} />);
+const as = (role: Role, user_id = "someone") => {
+  me = { user_id, role };
+};
+
+beforeEach(() => {
+  as("manager");
+  query = { data: piece(), isLoading: false, isError: false };
+  preview = { data: "<!doctype html><p>Rendered</p>", isLoading: false, isError: false };
+  [update, act, previewEnabled, download, toastSuccess, toastError, onBack].forEach((m) => m.mockReset());
+});
+
+describe("the piece", () => {
+  it("shows its title, kind, status, model, usage and cost", () => {
+    view();
+    expect(screen.getByRole("heading", { name: "Cold brew at home" })).toBeInTheDocument();
+    expect(screen.getByText("Blog post")).toBeInTheDocument();
+    expect(screen.getByText("Draft")).toBeInTheDocument();
+    expect(screen.getByText(/gpt-4o-mini · 2,000 in \/ 1,000 out · \$0\.0009/)).toBeInTheDocument();
+  });
+
+  it("names a social post by its platform, says when the cost is unknown, and shows scores it has", () => {
+    query = {
+      data: piece({ type: "social", platform: "x", cost_usd: null, seo_score: 81, voice_score: 70 }),
+      isLoading: false,
+      isError: false,
+    };
+    view();
+    expect(screen.getByText("X post")).toBeInTheDocument();
+    expect(screen.getByText(/Cost unknown/)).toBeInTheDocument();
+    expect(screen.getByText("SEO 81")).toBeInTheDocument();
+    expect(screen.getByText("Voice 70")).toBeInTheDocument();
+  });
+
+  it("fills the form from the selected variation", () => {
+    view();
+    expect(screen.getByLabelText("Title")).toHaveValue("Cold brew at home");
+    expect(screen.getByLabelText("Target keyword")).toHaveValue("cold brew");
+    expect(screen.getByLabelText("Text")).toHaveValue("## Intro\n\nSteep it slowly.");
+  });
+
+  it("lists what to check before using it, only when there is something", () => {
+    const { unmount } = view();
+    expect(screen.queryByText("Check before using this")).not.toBeInTheDocument();
+    unmount();
+    query = {
+      data: piece({ warnings: ["The figure 63% does not appear in the sources."] }),
+      isLoading: false,
+      isError: false,
+    };
+    view();
+    expect(screen.getByText("Check before using this")).toBeInTheDocument();
+    expect(screen.getByText(/The figure 63%/)).toBeInTheDocument();
+  });
+
+  it("lists the sources used, or says none were", () => {
+    const { unmount } = view();
+    expect(screen.getByText("Sources used (0)")).toBeInTheDocument();
+    expect(screen.getByText("No knowledge documents were used.")).toBeInTheDocument();
+    unmount();
+    query = {
+      data: piece({ sources: [{ chunk_id: "k1", document_title: "Coffee page", excerpt: "Roasted in small batches." }] }),
+      isLoading: false,
+      isError: false,
+    };
+    view();
+    expect(screen.getByText("Sources used (1)")).toBeInTheDocument();
+    expect(screen.getByText("Coffee page")).toBeInTheDocument();
+  });
+
+  it("shows loading and error states, and always lets you go back", async () => {
+    query = { isLoading: true, isError: false };
+    const { unmount } = view();
+    expect(screen.getByTestId("detail-skeleton")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: /All content/ }));
+    expect(onBack).toHaveBeenCalledTimes(1);
+    unmount();
+    query = { isLoading: false, isError: true };
+    view();
+    expect(screen.getByText(/couldn.t load this piece/i)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /All content/ })).toBeInTheDocument();
+  });
+});
+
+describe("who can do what", () => {
+  const state = (status: string, over = {}) => {
+    query = { data: piece({ status, ...over }), isLoading: false, isError: false };
+  };
+  const has = (name: string | RegExp) => screen.queryByRole("button", { name }) !== null;
+
+  it("lets an author edit and submit their own draft, and nothing more", () => {
+    as("member", "author");
+    state("draft");
+    view();
+    expect(screen.getByLabelText("Title")).not.toHaveAttribute("readonly");
+    expect(has("Submit for review")).toBe(true);
+    expect(has("Approve") || has("Request changes") || has(/Publish/)).toBe(false);
+  });
+
+  it("makes someone else's draft read-only for a member", () => {
+    as("member", "peer");
+    state("draft");
+    view();
+    expect(screen.getByLabelText("Title")).toHaveAttribute("readonly");
+    expect(screen.getByLabelText("Text")).toHaveAttribute("readonly");
+    expect(has("Save changes") || has("Submit for review")).toBe(false);
+    expect(screen.getByRole("button", { name: "Text" })).toBeInTheDocument(); // not "Edit"
+  });
+
+  it("makes a submitted piece read-only for its author, who waits for a manager", () => {
+    as("member", "author");
+    state("review");
+    view();
+    expect(screen.getByLabelText("Title")).toHaveAttribute("readonly");
+    expect(screen.getByText("Waiting for a manager to review this.")).toBeInTheDocument();
+    expect(has("Approve")).toBe(false);
+  });
+
+  it("lets a manager submit, edit, approve or send back, whoever wrote it", () => {
+    as("manager", "boss");
+    state("draft");
+    const { unmount } = view();
+    expect(has("Submit for review")).toBe(true);
+    expect(screen.getByLabelText("Title")).not.toHaveAttribute("readonly");
+    unmount();
+    state("review");
+    view();
+    expect(has("Approve") && has("Request changes")).toBe(true);
+    expect(screen.getByLabelText("Title")).not.toHaveAttribute("readonly");
+  });
+
+  it("offers an admin the same as a manager", () => {
+    as("admin", "boss");
+    state("review");
+    view();
+    expect(has("Approve") && has("Request changes")).toBe(true);
+  });
+
+  it("offers Publish on an approved piece to a manager, and says why not to a member", () => {
+    as("manager", "boss");
+    state("approved");
+    const { unmount } = view();
+    expect(has(/Publish/)).toBe(true);
+    expect(screen.getByText(/saving sends this back to review/i)).toBeInTheDocument();
+    unmount();
+    as("member", "author");
+    view();
+    expect(has(/Publish/)).toBe(false);
+    expect(screen.getByText("Approved. A manager can publish it.")).toBeInTheDocument();
+  });
+
+  it("freezes a published piece for everyone, and links only to a real web address", () => {
+    as("manager", "boss");
+    state("published", { published_url: "https://example.com/post", published_at: "2026-12-02T09:00:00Z" });
+    const { unmount } = view();
+    expect(screen.getByLabelText("Text")).toHaveAttribute("readonly");
+    const link = screen.getByRole("link", { name: "https://example.com/post" });
+    expect(link).toHaveAttribute("href", "https://example.com/post");
+    expect(link).toHaveAttribute("rel", "noopener noreferrer");
+    unmount();
+    state("published", { published_url: "javascript:alert(1)" });
+    view();
+    expect(screen.queryByRole("link")).not.toBeInTheDocument();
+  });
+});
+
+describe("editing", () => {
+  it("saves only what changed, then says so", async () => {
+    update.mockResolvedValue({});
+    view();
+    expect(screen.getByRole("button", { name: "Save changes" })).toBeDisabled();
+    const title = screen.getByLabelText("Title");
+    await userEvent.clear(title);
+    await userEvent.type(title, "  Cold brew, done right ");
+    await userEvent.click(screen.getByRole("button", { name: "Save changes" }));
+    expect(update).toHaveBeenCalledWith({ title: "Cold brew, done right" });
+    expect(toastSuccess).toHaveBeenCalledWith("Saved");
+  });
+
+  it("sends the keyword and the text too when they change", async () => {
+    update.mockResolvedValue({});
+    view();
+    await userEvent.type(screen.getByLabelText("Target keyword"), " tips");
+    await userEvent.type(screen.getByLabelText("Text"), " More.");
+    await userEvent.click(screen.getByRole("button", { name: "Save changes" }));
+    expect(update).toHaveBeenCalledWith({
+      target_keyword: "cold brew tips",
+      body: "## Intro\n\nSteep it slowly. More.",
+    });
+  });
+
+  it("shows the reason when an edit is refused, and keeps what was typed", async () => {
+    update.mockRejectedValue(new ApiError(409, "Conflict", "A published piece cannot be edited."));
+    view();
+    await userEvent.type(screen.getByLabelText("Title"), "!");
+    await userEvent.click(screen.getByRole("button", { name: "Save changes" }));
+    expect(await screen.findByText("A published piece cannot be edited.")).toBeInTheDocument();
+    expect(screen.getByLabelText("Title")).toHaveValue("Cold brew at home!");
+  });
+});
+
+describe("the review steps", () => {
+  const as_ = (status: string) => {
+    query = { data: piece({ status }), isLoading: false, isError: false };
+  };
+
+  it.each([
+    ["draft", "Submit for review", "submit"],
+    ["review", "Approve", "approve"],
+    ["review", "Request changes", "request-changes"],
+  ])("a %s piece: %s sends the %s step", async (status, label, action) => {
+    act.mockResolvedValue({});
+    as_(status);
+    view();
+    await userEvent.click(screen.getByRole("button", { name: label }));
+    expect(act).toHaveBeenCalledWith({ action, published_url: undefined });
+  });
+
+  it("shows why a step was refused", async () => {
+    act.mockRejectedValue(new ApiError(409, "Conflict", "Only a piece in review can be approved; this piece is draft."));
+    as_("review");
+    view();
+    await userEvent.click(screen.getByRole("button", { name: "Approve" }));
+    expect(await screen.findByText(/only a piece in review can be approved/i)).toBeInTheDocument();
+  });
+
+  it("publishes with an address, or without one", async () => {
+    act.mockResolvedValue({});
+    as_("approved");
+    view();
+    await userEvent.click(screen.getByRole("button", { name: /Publish/ }));
+    await userEvent.click(screen.getByRole("button", { name: "Mark as published" }));
+    expect(act).toHaveBeenLastCalledWith({ action: "publish", published_url: undefined });
+    await userEvent.click(screen.getByRole("button", { name: /Publish/ }));
+    await userEvent.type(screen.getByLabelText("Address (optional)"), "  https://example.com/post ");
+    await userEvent.click(screen.getByRole("button", { name: "Mark as published" }));
+    expect(act).toHaveBeenLastCalledWith({ action: "publish", published_url: "https://example.com/post" });
+  });
+
+  it("refuses an address that is not a web address, without calling the API", async () => {
+    as_("approved");
+    view();
+    await userEvent.click(screen.getByRole("button", { name: /Publish/ }));
+    await userEvent.type(screen.getByLabelText("Address (optional)"), "javascript:alert(1)");
+    await userEvent.click(screen.getByRole("button", { name: "Mark as published" }));
+    expect(screen.getByText(/starting with http/i)).toBeInTheDocument();
+    expect(act).not.toHaveBeenCalled();
+  });
+});
+
+describe("the preview", () => {
+  it("shows the server's sanitised page in a frame that can run nothing", async () => {
+    view();
+    expect(previewEnabled).not.toHaveBeenCalledWith(true); // nothing is fetched until it is asked for
+    await userEvent.click(screen.getByRole("button", { name: "Preview" }));
+    const frame = screen.getByTitle("Preview of Cold brew at home");
+    expect(frame.tagName).toBe("IFRAME");
+    expect(frame).toHaveAttribute("sandbox", ""); // no scripts, no forms, no same-origin
+    expect(frame).toHaveAttribute("srcdoc", "<!doctype html><p>Rendered</p>");
+  });
+
+  it("says the preview is the saved version when there are unsaved changes", async () => {
+    view();
+    await userEvent.type(screen.getByLabelText("Title"), "!");
+    await userEvent.click(screen.getByRole("button", { name: "Preview" }));
+    expect(screen.getByText("The preview shows the saved version.")).toBeInTheDocument();
+  });
+
+  it("shows loading and error states, and goes back to editing", async () => {
+    preview = { isLoading: true, isError: false };
+    view();
+    await userEvent.click(screen.getByRole("button", { name: "Preview" }));
+    expect(screen.getByTestId("preview-skeleton")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Edit" }));
+    expect(screen.getByLabelText("Title")).toBeInTheDocument();
+  });
+
+  it("reports a preview that could not load", async () => {
+    preview = { isLoading: false, isError: true };
+    view();
+    await userEvent.click(screen.getByRole("button", { name: "Preview" }));
+    expect(screen.getByText(/couldn.t load the preview/i)).toBeInTheDocument();
+  });
+});
+
+describe("export", () => {
+  it("copies the text of the selected variation", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    view();
+    await userEvent.click(within(screen.getByRole("group", { name: "Export" })).getByRole("button", { name: "Copy text" }));
+    expect(writeText).toHaveBeenCalledWith("## Intro\n\nSteep it slowly.");
+    expect(toastSuccess).toHaveBeenCalledWith("Text copied");
+  });
+
+  it("says so when the text cannot be copied", async () => {
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText: vi.fn().mockRejectedValue(new Error("denied")) },
+      configurable: true,
+    });
+    view();
+    await userEvent.click(screen.getByRole("button", { name: "Copy text" }));
+    expect(toastError).toHaveBeenCalledWith(expect.stringMatching(/could not copy/i));
+  });
+
+  it("downloads Markdown and HTML, and reports a failure", async () => {
+    download.mockResolvedValueOnce(undefined).mockResolvedValueOnce(undefined);
+    view();
+    await userEvent.click(screen.getByRole("button", { name: "Markdown" }));
+    await userEvent.click(screen.getByRole("button", { name: "HTML" }));
+    expect(download.mock.calls).toEqual([["ct1", "md"], ["ct1", "html"]]);
+    download.mockRejectedValueOnce(new ApiError(404, "Not Found", "Content not found."));
+    await userEvent.click(screen.getByRole("button", { name: "Markdown" }));
+    expect(toastError).toHaveBeenCalledWith("Content not found.");
+  });
+});

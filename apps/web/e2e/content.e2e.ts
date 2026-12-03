@@ -1,5 +1,6 @@
+import { readFileSync } from "node:fs";
 import { expect, test } from "@playwright/test";
-import { registerAgency } from "./helpers";
+import { expectNoViolations, registerAgency } from "./helpers";
 import { startStubLlm, STUB_BLOG, STUB_POST } from "./stub-llm";
 
 test("content: a social post and a blog post are written on the tenant's own model", async ({
@@ -71,6 +72,63 @@ test("content: a social post and a blog post are written on the tenant's own mod
     await page.reload();
     await page.getByRole("tab", { name: "Content" }).click();
     await expect(panel.getByRole("listitem")).toHaveCount(2);
+    await expectNoViolations(page, "the Content tab");
+
+    // Open the post. The model's hostile markup is only text in the editor.
+    await panel.getByRole("button", { name: STUB_POST.title }).click();
+    await expect(panel.getByRole("heading", { name: STUB_POST.title })).toBeVisible();
+    await expect(panel.getByLabel("Text")).toHaveValue(STUB_POST.body);
+    await expectNoViolations(page, "a piece in the editor");
+
+    // Edit and save.
+    await panel.getByLabel("Title").fill("Launch day post");
+    await panel.getByRole("button", { name: "Save changes" }).click();
+    await expect(panel.getByRole("heading", { name: "Launch day post" })).toBeVisible();
+
+    // The preview is the server's sanitised page in a frame that can run nothing.
+    await panel.getByRole("button", { name: "Preview" }).click();
+    await expect(panel.locator("iframe")).toHaveAttribute("sandbox", "");
+    const inner = panel.frameLocator("iframe");
+    await expect(inner.locator("body")).toContainText("Come and taste the difference");
+    await expectNoViolations(page, "a piece's preview");
+    await expect(inner.locator("script, [onerror]")).toHaveCount(0);
+    expect(await page.evaluate(() => (window as unknown as { pwned?: number }).pwned)).toBeUndefined();
+
+    // Review: submit, approve, then publish with an address (an admin can do every step).
+    await panel.getByRole("button", { name: "Submit for review" }).click();
+    await expect(panel.getByText("In review")).toBeVisible();
+    await expect(panel.getByLabel("Text")).toBeEditable(); // a manager can still edit it
+    await panel.getByRole("button", { name: "Approve" }).click();
+    await expect(panel.getByText("Approved", { exact: true })).toBeVisible();
+    await panel.getByRole("button", { name: /Publish/ }).click();
+    await expect(page.getByRole("dialog")).toBeVisible();
+    await expectNoViolations(page, "the publish dialog");
+    await page.getByLabel("Address (optional)").fill("not a web address");
+    await page.getByRole("button", { name: "Mark as published" }).click();
+    await expect(page.getByText(/starting with http/i)).toBeVisible(); // refused before the API
+    await page.getByLabel("Address (optional)").fill("https://example.com/launch");
+    await page.getByRole("button", { name: "Mark as published" }).click();
+    await expect(panel.getByRole("link", { name: "https://example.com/launch" })).toBeVisible();
+    await expect(panel.getByLabel("Text")).not.toBeEditable(); // published is final
+
+    // Export: Markdown with front matter, and HTML with nothing dangerous in it.
+    const markdown = page.waitForEvent("download");
+    await panel.getByRole("button", { name: "Markdown" }).click();
+    const mdFile = await markdown;
+    expect(mdFile.suggestedFilename()).toBe("launch-day-post.md");
+    expect(readFileSync(await mdFile.path(), "utf8")).toContain('title: "Launch day post"');
+    const html = page.waitForEvent("download");
+    await panel.getByRole("button", { name: "HTML" }).click();
+    const htmlFile = await html;
+    expect(htmlFile.suggestedFilename()).toBe("launch-day-post.html");
+    const page_ = readFileSync(await htmlFile.path(), "utf8").toLowerCase();
+    expect(page_).toContain("come and taste the difference");
+    for (const bad of ["<script", "onerror", "window.top"]) expect(page_).not.toContain(bad);
+
+    // Back in the list, the piece shows as published under its new title.
+    await panel.getByRole("button", { name: /All content/ }).click();
+    const done = panel.getByRole("listitem").filter({ hasText: "Launch day post" });
+    await expect(done.getByText("Published")).toBeVisible();
   } finally {
     await stub.close();
   }

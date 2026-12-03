@@ -1,6 +1,6 @@
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import { apiFetch } from "@/lib/api/client";
+import { apiFetch, apiFetchText } from "@/lib/api/client";
 import { newKey, waitForJob, type GenerationProgress } from "@/lib/api/job-wait";
 import { ApiError } from "@/lib/api/problem";
 import type { StrategySource } from "@/lib/queries/strategies";
@@ -146,4 +146,56 @@ export function useGenerateContent(clientId: string) {
   const cancel = () =>
     jobId ? apiFetch(`/jobs/${jobId}`, { method: "DELETE" }) : Promise.resolve(null);
   return { ...mutation, progress, cancel };
+}
+
+export type ContentPatch = Partial<{ title: string; body: string; target_keyword: string }>;
+export type ContentAction = "submit" | "request-changes" | "approve" | "publish";
+
+/** What every change to a piece does afterwards: show the answer and refresh what depends on it. */
+function useAfterChange(contentId: string, clientId: string) {
+  const qc = useQueryClient();
+  return (piece: ContentDetail) => {
+    qc.setQueryData(["content-detail", contentId], piece);
+    qc.invalidateQueries({ queryKey: ["content", clientId] });
+    qc.invalidateQueries({ queryKey: ["content-preview", contentId] });
+  };
+}
+
+/** Edits the title, keyword or text. Authors edit their own drafts, managers anything unpublished. */
+export function useUpdateContent(contentId: string, clientId: string) {
+  const after = useAfterChange(contentId, clientId);
+  return useMutation({
+    mutationFn: (patch: ContentPatch) =>
+      apiFetch<ContentDetail>(`/content/${contentId}`, {
+        method: "PATCH",
+        body: JSON.stringify(patch),
+      }),
+    onSuccess: after,
+  });
+}
+
+/** Moves the piece through review; the API enforces who may take each step and in what order. */
+export function useContentAction(contentId: string, clientId: string) {
+  const after = useAfterChange(contentId, clientId);
+  return useMutation({
+    mutationFn: ({ action, published_url }: { action: ContentAction; published_url?: string }) =>
+      apiFetch<ContentDetail>(`/content/${contentId}/${action}`, {
+        method: "POST",
+        ...(published_url && { body: JSON.stringify({ published_url }) }),
+      }),
+    onSuccess: after,
+  });
+}
+
+/**
+ * The saved text as the API's sanitised HTML page, for a preview. Generated text is never
+ * turned into HTML in the browser: the page comes from the same allow-listed renderer as the
+ * HTML export, and is shown in a sandboxed frame.
+ */
+export function useContentPreview(contentId: string, enabled: boolean) {
+  return useQuery({
+    queryKey: ["content-preview", contentId],
+    queryFn: async () => (await apiFetchText(`/content/${contentId}/export?format=html`)).text,
+    enabled,
+  });
 }

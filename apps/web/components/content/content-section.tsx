@@ -13,6 +13,7 @@ import { Label } from "@/components/ui/label";
 import { Select } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
+import { ContentDetailView, STATUS_LABEL } from "@/components/content/content-detail";
 import { ApiError } from "@/lib/api/problem";
 import {
   PLATFORM_LABELS,
@@ -28,12 +29,6 @@ import {
 
 const LABEL = "font-mono text-[11px] uppercase tracking-[0.14em] text-muted-foreground";
 const STATUSES: ContentStatus[] = ["draft", "review", "approved", "published"];
-const STATUS_LABEL: Record<ContentStatus, string> = {
-  draft: "Draft",
-  review: "In review",
-  approved: "Approved",
-  published: "Published",
-};
 
 // Mirrors GenerateIn in apps/api/app/api/v1/content.py.
 const schema = z
@@ -200,7 +195,7 @@ function Generate({ clientId }: { clientId: string }) {
 const kindOf = (c: ContentSummary) =>
   c.type === "blog" ? "Blog post" : `${PLATFORM_LABELS[c.platform ?? "x"]} post`;
 
-function List({ clientId }: { clientId: string }) {
+function List({ clientId, onOpen }: { clientId: string; onOpen: (id: string) => void }) {
   const [filters, setFilters] = useState<ContentFilters>({ status: "", type: "" });
   const list = useContentList(clientId, filters);
   const items = list.data?.pages.flatMap((p) => p.items) ?? [];
@@ -250,7 +245,13 @@ function List({ clientId }: { clientId: string }) {
           <ul className="divide-y border-y">
             {items.map((c) => (
               <li key={c.id} className="flex flex-col gap-1 py-3 text-sm">
-                <span className="font-medium">{c.title}</span>
+                <button
+                  type="button"
+                  className="w-fit cursor-pointer text-left font-medium underline-offset-4 hover:underline"
+                  onClick={() => onOpen(c.id)}
+                >
+                  {c.title}
+                </button>
                 <span className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
                   <Badge variant="outline">{kindOf(c)}</Badge>
                   <Badge variant={c.status === "approved" || c.status === "published" ? "default" : "secondary"}>
@@ -281,6 +282,8 @@ function List({ clientId }: { clientId: string }) {
 }
 
 export function ContentSection({ clientId }: { clientId: string }) {
+  const [openId, setOpenId] = useState<string | null>(null);
+  if (openId) return <ContentDetailView contentId={openId} onBack={() => setOpenId(null)} />;
   return (
     <section className="flex max-w-4xl flex-col gap-10">
       <p className="max-w-2xl text-sm leading-6 text-muted-foreground">
@@ -288,7 +291,7 @@ export function ContentSection({ clientId }: { clientId: string }) {
         the knowledge and facts you have on file. Everything starts as a draft for review.
       </p>
       <Generate clientId={clientId} />
-      <List clientId={clientId} />
+      <List clientId={clientId} onOpen={setOpenId} />
     </section>
   );
 }

@@ -1,3 +1,4 @@
+import AxeBuilder from "@axe-core/playwright";
 import { execFileSync } from "node:child_process";
 import { expect, type Page } from "@playwright/test";
 
@@ -14,6 +15,22 @@ export async function registerAgency(page: Page, label: string) {
   await page.getByRole("button", { name: "Create account" }).click();
   await expect(page.getByText("Agency overview")).toBeVisible();
   return { email, agency: `E2E ${label} ${id}` };
+}
+
+// WCAG 2.1 A and AA rules (SRS NFR-06). Any violation fails the test and lists what to fix.
+export async function expectNoViolations(page: Page, name: string) {
+  // A toast fades in and out, and axe reads half-faded text as low contrast. A settled toast
+  // passes, so the scan waits for them to leave and checks the page itself.
+  await expect(page.locator("[data-sonner-toast]")).toHaveCount(0, { timeout: 10_000 });
+  const results = await new AxeBuilder({ page })
+    .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"])
+    .analyze();
+  const summary = results.violations.map(
+    (v) =>
+      `${v.id} (${v.impact}): ${v.help}\n` +
+      v.nodes.map((n) => `    ${n.target.join(" ")}`).join("\n"),
+  );
+  expect(summary, `${name} has accessibility violations`).toEqual([]);
 }
 
 // Runs SQL as the DB owner (bypasses RLS) to seed usage. In CI, set E2E_DATABASE_URL to a

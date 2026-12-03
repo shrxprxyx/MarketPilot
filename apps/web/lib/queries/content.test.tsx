@@ -1,13 +1,25 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { ApiError } from "@/lib/api/problem";
-import { useContent, useContentList, useGenerateContent } from "@/lib/queries/content";
+import {
+  useContent,
+  useContentAction,
+  useContentList,
+  useContentPreview,
+  useGenerateContent,
+  useUpdateContent,
+} from "@/lib/queries/content";
 
 const calls: { path: string; init?: RequestInit }[] = [];
 let postFails = false;
 vi.mock("@/lib/api/client", () => ({
+  apiFetchText: async (path: string) => {
+    calls.push({ path });
+    return { text: "<p>preview</p>", filename: null };
+  },
   apiFetch: async (path: string, init?: RequestInit) => {
     calls.push({ path, init });
+    if (init?.method === "PATCH" || path.startsWith("/content/ct1/")) return { id: "ct1", status: "review" };
     if (init?.method === "POST" && postFails) throw new Error("connection lost");
     if (init?.method === "POST") return { job_id: "j1", content_id: null };
     if (init?.method === "DELETE") return {};
@@ -219,5 +231,75 @@ describe("useGenerateContent", () => {
       });
     }
     expect(new Set(keys()).size).toBe(3);
+  });
+});
+
+describe("editing and review", () => {
+  const detailKey = ["content-detail", "ct1"];
+  function seeded() {
+    const qc = new QueryClient();
+    qc.setQueryData(detailKey, { id: "ct1", status: "draft" });
+    const wrap = ({ children }: { children: React.ReactNode }) => (
+      <QueryClientProvider client={qc}>{children}</QueryClientProvider>
+    );
+    return { qc, wrap };
+  }
+
+  it("patches only the fields it is given, and shows the answer at once", async () => {
+    const { qc, wrap } = seeded();
+    const { result } = renderHook(() => useUpdateContent("ct1", "c1"), { wrapper: wrap });
+    await act(async () => {
+      await result.current.mutateAsync({ title: "New" });
+    });
+    const patch = calls.find((c) => c.init?.method === "PATCH");
+    expect(patch?.path).toBe("/content/ct1");
+    expect(JSON.parse(String(patch?.init?.body))).toEqual({ title: "New" });
+    expect(qc.getQueryData(detailKey)).toEqual({ id: "ct1", status: "review" });
+  });
+
+  it("posts each review step to its own endpoint, with an address only when publishing", async () => {
+    const { wrap } = seeded();
+    const { result } = renderHook(() => useContentAction("ct1", "c1"), { wrapper: wrap });
+    for (const action of ["submit", "request-changes", "approve"] as const) {
+      await act(async () => {
+        await result.current.mutateAsync({ action });
+      });
+    }
+    await act(async () => {
+      await result.current.mutateAsync({ action: "publish", published_url: "https://example.com/p" });
+    });
+    const steps = calls.filter((c) => c.init?.method === "POST");
+    expect(steps.map((c) => c.path)).toEqual([
+      "/content/ct1/submit",
+      "/content/ct1/request-changes",
+      "/content/ct1/approve",
+      "/content/ct1/publish",
+    ]);
+    expect(steps[0].init?.body).toBeUndefined();
+    expect(JSON.parse(String(steps[3].init?.body))).toEqual({ published_url: "https://example.com/p" });
+  });
+
+  it("refreshes the list and the preview after a change", async () => {
+    const { qc, wrap } = seeded();
+    qc.setQueryData(["content-preview", "ct1"], "<p>old</p>");
+    qc.setQueryData(["content", "c1", { status: "", type: "" }], { pages: [], pageParams: [] });
+    const { result } = renderHook(() => useUpdateContent("ct1", "c1"), { wrapper: wrap });
+    await act(async () => {
+      await result.current.mutateAsync({ body: "x" });
+    });
+    expect(qc.getQueryState(["content-preview", "ct1"])?.isInvalidated).toBe(true);
+    expect(qc.getQueryState(["content", "c1", { status: "", type: "" }])?.isInvalidated).toBe(true);
+  });
+
+  it("loads the sanitised page for the preview only when asked", async () => {
+    const { result, rerender } = renderHook(({ on }) => useContentPreview("ct1", on), {
+      wrapper,
+      initialProps: { on: false },
+    });
+    expect(calls).toEqual([]);
+    rerender({ on: true });
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    expect(calls[0].path).toBe("/content/ct1/export?format=html");
+    expect(result.current.data).toBe("<p>preview</p>");
   });
 });

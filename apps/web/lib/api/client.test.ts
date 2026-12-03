@@ -1,5 +1,12 @@
 import { ApiError } from "@/lib/api/problem";
-import { apiFetch, refreshSession, signIn, signOut, switchTenant } from "@/lib/api/client";
+import {
+  apiFetch,
+  apiFetchText,
+  refreshSession,
+  signIn,
+  signOut,
+  switchTenant,
+} from "@/lib/api/client";
 import { useSession } from "@/lib/auth/session-store";
 
 const me = { user_id: "u1", tenant_id: "t1", role: "admin", email: "a@b.co", tenant_name: "Acme" };
@@ -132,6 +139,61 @@ describe("apiFetch", () => {
     expect(err).toBeInstanceOf(ApiError);
     expect(err.title).toBe("Network error");
     expect(err.detail).toBe("Can't reach the server. Please try again.");
+  });
+});
+
+describe("apiFetchText", () => {
+  const file = (body: string, disposition?: string) =>
+    new Response(body, {
+      headers: { "content-type": "text/plain", ...(disposition && { "content-disposition": disposition }) },
+    });
+
+  it("returns the text and the file name the API gave it, sending the Bearer token", async () => {
+    useSession.getState().setSession("tok", me as never);
+    const m = mockFetch({
+      "GET /api/content/c1/export": () => file("# Hi", 'attachment; filename="cold-brew.md"'),
+    });
+    expect(await apiFetchText("/content/c1/export")).toEqual({
+      text: "# Hi",
+      filename: "cold-brew.md",
+    });
+    expect(m.calls[0].auth).toBe("Bearer tok");
+  });
+
+  it("has no file name when the API gave none", async () => {
+    useSession.getState().setSession("tok", me as never);
+    mockFetch({ "GET /api/x": () => file("plain") });
+    expect(await apiFetchText("/x")).toEqual({ text: "plain", filename: null });
+  });
+
+  it("refreshes once on 401 and retries, like apiFetch", async () => {
+    useSession.getState().setSession("old", me as never);
+    let first = true;
+    const m = mockFetch({
+      "GET /api/x": () => {
+        if (first) {
+          first = false;
+          return json({ title: "Unauthorized", detail: "expired", status: 401 }, 401);
+        }
+        return file("ok");
+      },
+      "POST /api/auth/refresh": () => json({ access_token: "new" }),
+      "GET /api/me": () => json(me),
+    });
+    expect((await apiFetchText("/x")).text).toBe("ok");
+    expect(m.count("POST /api/auth/refresh")).toBe(1);
+    expect(m.calls.at(-1)?.auth).toBe("Bearer new");
+  });
+
+  it("throws the API's problem when the answer is an error", async () => {
+    useSession.getState().setSession("tok", me as never);
+    mockFetch({
+      "GET /api/x": () => json({ title: "Not Found", detail: "Content not found.", status: 404 }, 404),
+    });
+    await expect(apiFetchText("/x")).rejects.toMatchObject({
+      status: 404,
+      detail: "Content not found.",
+    });
   });
 });
 

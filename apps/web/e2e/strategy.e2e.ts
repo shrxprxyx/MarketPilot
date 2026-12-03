@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { registerAgency } from "./helpers";
+import { expectNoViolations, registerAgency } from "./helpers";
 import { startStubLlm, STUB_PLAN, STUB_TASKS } from "./stub-llm";
 
 test("strategy runs on the tenant's own model with sources and cost", async ({ page }) => {
@@ -39,10 +39,13 @@ test("strategy runs on the tenant's own model with sources and cost", async ({ p
     await expect(panel.getByText("No knowledge documents were used")).toBeVisible();
     // The second stage's tasks come with the version.
     await expect(panel.getByText(STUB_TASKS.tasks[0].title)).toBeVisible();
+    await expectNoViolations(page, "the Strategy tab with its tasks and calendar");
     // The third stage's calendar comes with it. Move its item with the date field, which is
     // also the keyboard way to do it.
     const calendarMonth = await page.getByLabel("Month").inputValue();
     await panel.getByRole("button", { name: "email Launch week" }).click();
+    await expect(page.getByRole("dialog")).toBeVisible();
+    await expectNoViolations(page, "the calendar item dialog");
     await page.getByLabel("Publish date").fill(`${calendarMonth}-10`);
     await page.getByRole("button", { name: "Save item" }).click();
     await expect(
