@@ -5,6 +5,7 @@ Usage rows are staged on the session (like log_audit); the caller's commit
 persists them.
 """
 import asyncio
+import json
 import time
 from dataclasses import dataclass
 from decimal import Decimal
@@ -18,6 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.ai.budget import hard_stop_active, hard_stop_reached
 from app.ai.demo import DemoLimitError, demo_enabled, demo_route, take_demo_call
 from app.ai.providers import ADAPTERS, Completion, Message, ProviderError, TransientProviderError
+from app.core import cache
 from app.core.crypto import decrypt_secret
 from app.models.ai_connection import AIConnection
 from app.models.model_pricing import ModelPricing
@@ -33,6 +35,9 @@ BACKOFF_SECONDS = 0.5
 # database connection while it waits, so without this a slow provider could pin it for
 # MAX_ATTEMPTS x 2 targets x the per-request timeout.
 GATEWAY_DEADLINE_SECONDS = 300.0
+# The audit prompts: their facts change only when a new audit or import lands, so identical
+# prompts are answered from the cache for 24 hours (SRS §10.4). Strategy and content stay fresh.
+CACHED_TASK = "analysis"
 
 
 class GatewayError(Exception):
@@ -282,6 +287,12 @@ async def complete(
     if await hard_stop_reached(db, tenant_id):
         raise BudgetExceededError(BUDGET_REACHED)
     route, targets = await _targets(db, tenant_id, task)
+    cache_key = None
+    if task == CACHED_TASK:
+        cache_key = _cache_key(tenant_id, client_id, route, targets, messages, schema)
+        hit = await _cached(cache_key, schema)
+        if hit is not None:
+            return hit
     if any(t.demo for t in targets):
         try:
             await take_demo_call(tenant_id)
@@ -295,7 +306,7 @@ async def complete(
         if not targets:
             raise UnpricedModelError(UNPRICED_UNDER_HARD_STOP)
     try:
-        return await asyncio.wait_for(
+        result = await asyncio.wait_for(
             _run_targets(
                 db,
                 route=route,
@@ -313,6 +324,54 @@ async def complete(
         raise GatewayError(
             "The model did not answer in time. Try again, or choose a faster model."
         ) from None
+    if cache_key is not None:
+        await cache.put(
+            cache_key,
+            json.dumps({"text": result.text, "model": result.model, "provider": result.provider}),
+        )
+    return result
+
+
+def _cache_key(
+    tenant_id: UUID,
+    client_id: UUID | None,
+    route: Any,
+    targets: list[_Target],
+    messages: list[Message],
+    schema: type[BaseModel] | None,
+) -> str:
+    """Identical means: same tenant, client, model setup, prompt and output schema."""
+    setup = [f"{t.connection.id}|{t.connection.provider}|{t.model}" for t in targets]
+    return cache.key_for(
+        "gateway",
+        str(tenant_id),
+        str(client_id),
+        json.dumps([setup, route.temperature, route.max_tokens]),
+        json.dumps(messages, sort_keys=True),
+        schema.__name__ if schema else "",
+    )
+
+
+async def _cached(key: str, schema: type[T] | None) -> GatewayResult | None:
+    """A hit costs nothing, so it records no usage; a stored reply that no longer fits the
+    schema is treated as a miss."""
+    raw = await cache.get(key)
+    if raw is None:
+        return None
+    try:
+        stored = json.loads(raw)
+        parsed = schema.model_validate_json(stored["text"]) if schema else None
+        return GatewayResult(
+            text=stored["text"],
+            parsed=parsed,
+            model=stored["model"],
+            provider=stored["provider"],
+            tokens_in=0,
+            tokens_out=0,
+            cost_usd=Decimal(0),
+        )
+    except (ValueError, KeyError, TypeError):
+        return None
 
 
 async def _run_targets(

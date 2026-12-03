@@ -587,3 +587,62 @@ def test_deleting_a_routed_connection_is_refused_and_keeps_the_route(admin_token
         assert "strategy" in d.json()["detail"]
     routes = client.get("/api/v1/ai/routes", headers=_auth(admin_token)).json()
     assert any(x["task_type"] == "strategy" and x["connection_id"] == primary for x in routes)
+
+
+# ---------- 24 hour response cache (SRS §10.4) ----------
+
+def _count_calls(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
+    calls: list[dict[str, Any]] = []
+
+    async def fake_post(url: str, headers: dict[str, str], body: dict[str, Any]) -> Any:
+        calls.append(body)
+        return _openai_reply("insight text")
+
+    monkeypatch.setattr(providers, "_post_json", fake_post)
+    return calls
+
+
+def test_an_identical_analysis_prompt_is_answered_from_the_cache_and_costs_nothing(
+    admin_token: str, tenant_id: UUID, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _route(admin_token, _conn(admin_token), task="analysis")
+    calls = _count_calls(monkeypatch)
+    messages = [{"role": "user", "content": "same facts"}]
+    first = _run_gateway(tenant_id, task="analysis", messages=messages)
+    rows_after_first = _usage_totals(tenant_id)[0]
+    second = _run_gateway(tenant_id, task="analysis", messages=messages)
+    assert len(calls) == 1
+    assert second.text == first.text and second.model == first.model
+    assert second.tokens_in == 0 and second.cost_usd == Decimal(0)
+    assert _usage_totals(tenant_id)[0] == rows_after_first
+
+
+def test_another_prompt_or_task_is_not_served_from_the_cache(
+    admin_token: str, tenant_id: UUID, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    conn_id = _conn(admin_token)
+    _route(admin_token, conn_id, task="analysis")
+    _route(admin_token, conn_id, task="content")
+    calls = _count_calls(monkeypatch)
+    _run_gateway(tenant_id, task="analysis", messages=[{"role": "user", "content": "a"}])
+    _run_gateway(tenant_id, task="analysis", messages=[{"role": "user", "content": "b"}])
+    for _ in range(2):
+        _run_gateway(tenant_id, task="content", messages=[{"role": "user", "content": "a"}])
+    assert len(calls) == 4
+
+
+def test_an_unreachable_cache_is_a_miss_not_an_error(
+    admin_token: str, tenant_id: UUID, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from redis.exceptions import ConnectionError as RedisDown
+
+    def down() -> Any:
+        raise RedisDown("redis is down")
+
+    monkeypatch.setattr("app.core.cache.get_redis", down)
+    _route(admin_token, _conn(admin_token), task="analysis")
+    calls = _count_calls(monkeypatch)
+    result = _run_gateway(
+        tenant_id, task="analysis", messages=[{"role": "user", "content": "x"}]
+    )
+    assert result.text == "insight text" and len(calls) == 1

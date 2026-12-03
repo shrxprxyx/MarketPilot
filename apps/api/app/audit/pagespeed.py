@@ -6,6 +6,7 @@ from the Lighthouse result for the mobile run and returned as audit findings (FR
 Google fetches the pages itself, so nothing here reaches a client's site. Without an API key the
 step is skipped; a failed call is recorded on its row and never fails the audit.
 """
+import json
 import logging
 import re
 from collections.abc import Awaitable, Callable
@@ -16,6 +17,7 @@ import httpx
 
 from app.audit.checks import Finding, ok_page
 from app.audit.crawler import CrawlResult
+from app.core import cache
 
 logger = logging.getLogger(__name__)
 
@@ -214,6 +216,30 @@ async def _run_one(
         )
 
 
+async def _result_for(
+    client: httpx.AsyncClient, api_key: str, url: str, strategy: str
+) -> tuple[PageSpeedResult, list[Finding]]:
+    """One page and strategy, from the 24 hour cache when Google was asked recently (SRS
+    §10.4). Only successful runs are cached, so a quota error or timeout is retried next
+    time. The mobile-friendliness findings come from the mobile run only."""
+    key = cache.key_for("pagespeed", url, strategy)
+    raw = await cache.get(key)
+    if raw is not None:
+        try:
+            stored = json.loads(raw)
+            return PageSpeedResult(**stored["result"]), [Finding(**f) for f in stored["findings"]]
+        except (ValueError, KeyError, TypeError):
+            pass  # unreadable entry: ask Google again
+    result, body = await _run_one(client, api_key, url, strategy)
+    findings = mobile_findings_from_response(url, body) if strategy == "mobile" and body else []
+    if result.error is None:
+        await cache.put(
+            key,
+            json.dumps({"result": asdict(result), "findings": [asdict(f) for f in findings]}),
+        )
+    return result, findings
+
+
 async def collect_pagespeed(
     crawl: CrawlResult,
     api_key: str,
@@ -250,11 +276,9 @@ async def collect_pagespeed(
                 break
             if on_progress is not None:
                 await on_progress(done, len(jobs))
-            result, body = await _run_one(client, api_key, url, strategy)
+            result, findings = await _result_for(client, api_key, url, strategy)
             results.append(result)
-            # Extract mobile-friendliness findings from the mobile run only
-            if strategy == "mobile" and body:
-                mobile_findings.extend(mobile_findings_from_response(url, body))
+            mobile_findings.extend(findings)
 
     summary: dict[str, Any] = {"status": "done", "results": [asdict(r) for r in results]}
     return summary, mobile_findings

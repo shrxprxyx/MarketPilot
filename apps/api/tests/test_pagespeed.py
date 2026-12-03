@@ -176,3 +176,30 @@ async def test_only_the_mobile_run_contributes_mobile_findings() -> None:
     _, findings = await collect_pagespeed(await _crawl(), SECRET, transport=transport)
     assert findings and {f.code for f in findings} == {"lh_font_size"}
     assert len(findings) == 6  # one per measured page, none from desktop runs
+
+
+async def test_a_second_run_inside_a_day_is_answered_from_the_cache() -> None:
+    transport, seen = _google()
+    crawled = await _crawl()
+    first, first_findings = await collect_pagespeed(crawled, SECRET, transport=transport)
+    asked = len(seen)
+    assert asked > 0
+    second, second_findings = await collect_pagespeed(crawled, SECRET, transport=transport)
+    assert len(seen) == asked
+    assert second == first and second_findings == first_findings
+
+
+async def test_a_failed_call_is_not_cached_so_the_next_run_asks_again() -> None:
+    answers = iter([httpx.Response(429)])
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return next(answers, httpx.Response(200, json=_lighthouse()))
+
+    transport, seen = _google(handler)
+    crawled = await _crawl()
+    first, _ = await collect_pagespeed(crawled, SECRET, transport=transport)
+    assert any(r["error"] for r in first["results"])
+    asked = len(seen)
+    second, _ = await collect_pagespeed(crawled, SECRET, transport=transport)
+    assert len(seen) == asked + 1  # only the page that failed is asked again
+    assert not any(r["error"] for r in second["results"])

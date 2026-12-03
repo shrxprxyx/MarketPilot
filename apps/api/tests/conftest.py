@@ -71,3 +71,24 @@ def index_queue(monkeypatch: pytest.MonkeyPatch) -> list[tuple[object, object]]:
         "app.rag.audit_docs.enqueue_ingest", lambda tenant, doc: queued.append((tenant, doc))
     )
     return queued
+
+
+class FakeCacheRedis:
+    """Stands in for Redis behind app.core.cache, so a cached answer never leaks from one
+    test (or one run) into the next."""
+
+    def __init__(self) -> None:
+        self.store: dict[str, str] = {}
+
+    async def get(self, key: str) -> str | None:
+        return self.store.get(key)
+
+    async def set(self, key: str, value: str, ex: int | None = None) -> None:
+        self.store[key] = value
+
+
+@pytest.fixture(autouse=True)
+def response_cache(monkeypatch: pytest.MonkeyPatch) -> FakeCacheRedis:
+    fake = FakeCacheRedis()
+    monkeypatch.setattr("app.core.cache.get_redis", lambda: fake)
+    return fake
