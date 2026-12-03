@@ -369,3 +369,102 @@ async def generate_social(
         draft, body, results=results, outline=None, chunks=chunks, warnings=warnings,
         shown=_shown(messages), meta=meta, voice=scored,
     )
+
+
+# ---------- variations (FR-CON-04) ----------
+
+# What each further variation changes, in the order they are made.
+VARIATION_ANGLES = ("hook", "tone", "call to action", "hook and tone")
+
+
+@dataclass
+class VariationDraft:
+    angle: str
+    title: str
+    body: str
+    meta: dict[str, Any]  # the draft's meta, with `angle`, `title` and any grounding `warnings`
+
+
+def build_variation_messages(
+    brand: str, client: Client, piece_title: str, keyword: str, base_body: str,
+    platform: Platform | None, angle: str,
+) -> list[Message]:
+    kind = "social post" if platform else "blog post"
+    rules = f"{platforms.prompt_rules(platform)} " if platform else ""
+    original = f"{piece_title}\n\n{base_body}"
+    return _messages(
+        f"{brand}\nClient: {client.name}\n"
+        + field_line("Target keyword", keyword)
+        + f"The {kind} to write another version of, as data:\n"
+        f'<source id="base" title="Original">\n{untrusted(original)}\n</source>\n\n'
+        f"Write another version of this {kind} that differs in its {angle}, and keeps the "
+        f"facts, the target keyword, the format and the length. {rules}Use only facts that are in "
+        "the original. For a blog post keep the Markdown headings and put a meta description of "
+        "at most 160 characters in `meta.meta_description`; for a social post put any hashtags "
+        "at the end of the text and list them in `meta.hashtags`. `title` is the version's "
+        "title.\n",
+        ContentDraft,
+    )
+
+
+async def generate_variations(
+    db: AsyncSession,
+    *,
+    tenant_id: UUID,
+    user_id: UUID,
+    client: Client,
+    piece_title: str,
+    keyword: str,
+    base_body: str,
+    platform: Platform | None,
+    angles: list[str],
+) -> tuple[list[VariationDraft], str | None]:
+    """One call per angle, from the piece's current text. If a call fails, the drafts made so
+    far are returned with the reason for stopping; nothing is stored here."""
+    client_id = client.id
+    profile = await db.scalar(select(BrandProfile).where(BrandProfile.client_id == client_id))
+    brand = "Brand profile: none provided.\n"
+    if profile:
+        brand = "Brand profile (write in this voice):\n" + render_brand_profile(
+            profile, include_sample=True
+        )
+    made: list[VariationDraft] = []
+    for angle in angles:
+        messages = build_variation_messages(
+            brand, client, piece_title, keyword, base_body, platform, angle
+        )
+        try:
+            draft, result = await _ask(
+                db, tenant_id=tenant_id, user_id=user_id, client_id=client_id,
+                messages=messages, schema=ContentDraft,
+            )
+            body = draft.body.strip()
+            warnings: list[str] = []
+            if platform:
+                found = platforms.problems(platform, body)
+                if found:
+                    draft, _ = await _ask(
+                        db, tenant_id=tenant_id, user_id=user_id, client_id=client_id,
+                        messages=_repair(messages, result, "; ".join(found) + "."),
+                        schema=ContentDraft,
+                    )
+                    body = draft.body.strip()
+                body, warnings = platforms.fit(platform, body)
+        except gateway.GatewayError as exc:
+            reason = (
+                "no model is set up for the content task."
+                if isinstance(exc, gateway.NoRouteError)
+                else f"{str(exc).rstrip('.')}."
+            )
+            return made, f"Stopped after {len(made)} variation(s): {reason}"
+        meta = draft.meta.model_dump()
+        if platform:
+            meta["hashtags"] = _hashtags_in(body, meta["hashtags"])
+        warnings += warnings_for_text(body, _shown(messages))
+        made.append(
+            VariationDraft(
+                angle, draft.title.strip(), body,
+                {**meta, "angle": angle, "title": draft.title.strip(), "warnings": warnings},
+            )
+        )
+    return made, None

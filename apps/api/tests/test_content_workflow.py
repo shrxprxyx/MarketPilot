@@ -17,8 +17,8 @@ import app.db.engine as db_engine
 from app.ai import gateway
 from app.auth.jwt import create_access_token
 from app.auth.password import hash_password
-from app.content import seo_analysis
-from app.content.schemas import SeoSuggestions
+from app.content import generator, seo_analysis
+from app.content.schemas import ContentDraft, SeoSuggestions
 from app.content.seo import SOCIAL_WEIGHTS
 from app.db.rls import set_rls_context
 from app.main import app
@@ -570,3 +570,115 @@ class TestSeoAnalysis:
     ) -> None:
         piece = _make(tenant_id, client_id, None, kind="blog")
         assert _post(other_token, piece, "seo-analysis").status_code == 404
+
+
+class TestVariations:
+    """FR-CON-04: more versions of the text, one winner, results typed in by hand."""
+
+    @staticmethod
+    def _model(monkeypatch: pytest.MonkeyPatch, fail_from: int | None = None) -> list[int]:
+        calls: list[int] = []
+
+        async def complete(*_: Any, **__: Any) -> Any:
+            if fail_from is not None and len(calls) >= fail_from:
+                raise gateway.NoRouteError("none")
+            calls.append(1)
+            n = len(calls)
+            return SimpleNamespace(
+                parsed=ContentDraft(title=f"Title {n}", body=f"Version {n} of our coffee."),
+                text="",
+            )
+
+        monkeypatch.setattr(generator.gateway, "complete", complete)
+        return calls
+
+    @staticmethod
+    def _state(token: str, piece: str) -> dict[str, Any]:
+        return client.get(f"/api/v1/content/{piece}", headers=_auth(token)).json()
+
+    def test_the_next_labels_are_filled_each_with_its_own_angle(
+        self, admin_token: str, tenant_id: UUID, client_id: str, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        self._model(monkeypatch)
+        piece = _make(tenant_id, client_id, None)
+        r = _post(admin_token, piece, "variations", count=2)
+        assert r.status_code == 200 and r.json()["note"] is None
+        made = r.json()["content"]["variations"]
+        assert [v["label"] for v in made] == ["A", "B", "C"]
+        assert [v["meta"].get("angle") for v in made] == [None, "hook", "tone"]
+        assert [v["is_selected"] for v in made] == [True, False, False]
+        assert [a for a, _ in _audit(tenant_id, piece)] == ["content.variations_created"]
+
+    def test_a_model_that_stops_part_way_keeps_what_it_made(
+        self, admin_token: str, tenant_id: UUID, client_id: str, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        self._model(monkeypatch, fail_from=1)
+        piece = _make(tenant_id, client_id, None)
+        r = _post(admin_token, piece, "variations", count=3)
+        body = r.json()
+        assert r.status_code == 200 and "Stopped after 1" in body["note"]
+        assert [v["label"] for v in body["content"]["variations"]] == ["A", "B"]
+
+    def test_a_piece_holds_at_most_five(
+        self, admin_token: str, tenant_id: UUID, client_id: str, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        self._model(monkeypatch)
+        piece = _make(tenant_id, client_id, None)
+        assert _post(admin_token, piece, "variations", count=4).status_code == 200
+        assert _post(admin_token, piece, "variations", count=1).status_code == 409
+        assert _post(admin_token, piece, "variations", count=5).status_code == 422
+
+    def test_choosing_a_winner_unmarks_the_old_one_and_leaves_no_stale_scores(
+        self, admin_token: str, tenant_id: UUID, client_id: str, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        self._model(monkeypatch)
+        piece = _make(tenant_id, client_id, None)
+        _post(admin_token, piece, "variations", count=2)
+        r = _post(admin_token, piece, "variations/C/select")
+        assert r.status_code == 200
+        shown = {v["label"]: v["is_selected"] for v in r.json()["variations"]}
+        assert shown == {"A": False, "B": False, "C": True}
+        assert r.json()["voice_score"] is None and r.json()["seo_score"] is None
+        assert _post(admin_token, piece, "variations/E/select").status_code == 404
+
+    def test_two_people_choosing_at_once_leave_exactly_one_winner(
+        self, manager: str, admin_token: str, tenant_id: UUID, client_id: str,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        self._model(monkeypatch)
+        piece = _make(tenant_id, client_id, None)
+        _post(admin_token, piece, "variations", count=2)
+        with ThreadPoolExecutor(2) as pool:
+            jobs = [
+                pool.submit(_post, t, piece, f"variations/{label}/select")
+                for t, label in ((manager, "B"), (admin_token, "C"))
+            ]
+            assert [j.result().status_code for j in jobs] == [200, 200]
+        shown = self._state(admin_token, piece)["variations"]
+        picked = [v["label"] for v in shown if v["is_selected"]]
+        assert len(picked) == 1 and picked[0] in ("B", "C")
+
+    def test_a_new_winner_sends_an_approved_piece_back_to_review(
+        self, manager: str, admin_token: str, tenant_id: UUID, client_id: str,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        self._model(monkeypatch)
+        piece = _make(tenant_id, client_id, None, "approved")
+        _post(admin_token, piece, "variations", count=1)
+        assert _post(manager, piece, "variations/B/select").json()["status"] == "review"
+
+    def test_results_can_be_typed_in_after_publishing_by_the_author_or_a_manager_only(
+        self, author: tuple[str, UUID], peer: str, manager: str, tenant_id: UUID, client_id: str,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        self._model(monkeypatch)
+        token, user_id = author
+        piece = _make(tenant_id, client_id, user_id)
+        _post(token, piece, "variations", count=1)
+        published = _make(tenant_id, client_id, user_id, "published")
+        assert _call(peer, "PATCH", piece, "variations/A", result_notes="x").status_code == 403
+        r = _call(token, "PATCH", piece, "variations/A", result_notes="  12 clicks  ")
+        a = r.json()["variations"][0]
+        assert r.status_code == 200 and a["result_notes"] == "12 clicks"
+        r = _call(manager, "PATCH", published, "variations/A", result_notes=None)
+        assert r.status_code == 200 and r.json()["variations"][0]["result_notes"] is None

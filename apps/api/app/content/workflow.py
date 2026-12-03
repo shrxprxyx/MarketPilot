@@ -107,11 +107,47 @@ async def edit(
         piece.target_keyword = target_keyword.strip()
     if body is not None:
         (await selected_variation(db, piece)).body = body.strip()
+    return await _reopen(db, piece)
+
+
+async def _reopen(db: AsyncSession, piece: ContentPiece) -> UUID | None:
+    """An approved piece whose text changed goes back to review, out of the index."""
     if piece.status == "approved":
         piece.status = "review"
         piece.approved_by = piece.approved_at = None
         return await _sync_index(db, piece, indexed=False)
     return None
+
+
+async def select_winner(
+    db: AsyncSession, current: CurrentUser, piece: ContentPiece, label: str
+) -> UUID | None:
+    """Make one variation the piece's text (FR-CON-04). The piece is locked by the caller, so
+    two people choosing at once take turns, and the one flush leaves exactly one selected. The
+    scores on the piece were of the old text: they become the new text's, or none if it has
+    not been scored."""
+    can_edit(piece, current)
+    variations = list(
+        await db.scalars(
+            select(ContentVariation).where(ContentVariation.content_piece_id == piece.id)
+        )
+    )
+    chosen = next((v for v in variations if v.label == label), None)
+    if chosen is None:
+        raise ProblemException(404, "Not Found", "Variation not found.")
+    for v in variations:
+        v.is_selected = v is chosen
+    piece.voice_score = (chosen.meta.get("voice") or {}).get("score")
+    piece.seo_score = (chosen.meta.get("seo") or {}).get("score")
+    return await _reopen(db, piece)
+
+
+def can_record_results(piece: ContentPiece, current: CurrentUser) -> None:
+    """Results come in after publishing, so unlike editing this is open to a published piece."""
+    if not is_manager(current) and not _author(piece, current):
+        raise ProblemException(
+            403, "Forbidden", "Only the author or a manager can record results."
+        )
 
 
 def submit(piece: ContentPiece, current: CurrentUser) -> None:
