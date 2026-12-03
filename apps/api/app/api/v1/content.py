@@ -170,6 +170,17 @@ async def _resolve(
     }
 
 
+async def detail_out(db: AsyncSession, piece: ContentPiece) -> ContentDetailOut:
+    variations = await db.scalars(
+        select(ContentVariation)
+        .where(ContentVariation.content_piece_id == piece.id)
+        .order_by(ContentVariation.label)
+    )
+    out = ContentDetailOut.model_validate(piece)
+    out.variations = [VariationOut.model_validate(v) for v in variations]
+    return out
+
+
 def _started(job: Job) -> GenerateStartedOut:
     ref = job.result_ref or {}
     cid = ref.get("content_id")
@@ -305,11 +316,4 @@ async def get_content(
     )
     if not piece:
         raise ProblemException(404, "Not Found", "Content not found.")
-    variations = await db.scalars(
-        select(ContentVariation)
-        .where(ContentVariation.content_piece_id == piece.id)
-        .order_by(ContentVariation.label)
-    )
-    out = ContentDetailOut.model_validate(piece)
-    out.variations = [VariationOut.model_validate(v) for v in variations]
-    return out
+    return await detail_out(db, piece)

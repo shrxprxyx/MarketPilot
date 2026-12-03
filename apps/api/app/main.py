@@ -16,6 +16,7 @@ from app.api.v1 import (
     clients,
     competitors,
     content,
+    content_workflow,
     google,
     health,
     jobs,
@@ -77,5 +78,6 @@ app.include_router(knowledge.router, prefix="/api/v1")
 app.include_router(strategies.router, prefix="/api/v1")
 app.include_router(strategy_items.router, prefix="/api/v1")
 app.include_router(content.router, prefix="/api/v1")
+app.include_router(content_workflow.router, prefix="/api/v1")
 app.include_router(tenant.router, prefix="/api/v1")
 app.include_router(jobs.router, prefix="/api/v1")

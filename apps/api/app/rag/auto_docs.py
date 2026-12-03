@@ -24,8 +24,20 @@ def strategy_source_type(month: str) -> str:
     return f"{STRATEGY_TYPE_PREFIX}{month}"
 
 
+# One document per approved piece of content: "content:<piece id>" (FR-RAG-02).
+CONTENT_TYPE_PREFIX = "content:"
+
+
+def content_source_type(piece_id: UUID) -> str:
+    return f"{CONTENT_TYPE_PREFIX}{piece_id}"
+
+
 def is_auto_source_type(source_type: str) -> bool:
-    return source_type in AUTO_SOURCE_TYPES or source_type.startswith(STRATEGY_TYPE_PREFIX)
+    return (
+        source_type in AUTO_SOURCE_TYPES
+        or source_type.startswith(STRATEGY_TYPE_PREFIX)
+        or source_type.startswith(CONTENT_TYPE_PREFIX)
+    )
 
 
 def field_line(label: str, value: Any) -> str:
