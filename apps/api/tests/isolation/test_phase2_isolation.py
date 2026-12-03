@@ -214,3 +214,27 @@ async def test_cross_tenant_update_and_delete_touch_nothing(world: World, table:
         assert deleted.rowcount == 0  # type: ignore[attr-defined]
         await session.commit()
     assert await _count(world.bob.tenant_id, table, target) == 1  # Bob's row survived
+
+
+async def test_another_tenant_cannot_approve_a_strategy(world: World) -> None:
+    """The approval write itself (status, approver, time), not just any update, finds no row."""
+    target = world.bob_ids["strategies"]
+    async with db_engine.AsyncSessionLocal() as session:
+        await set_rls_context(session, tenant_id=world.alice.tenant_id)
+        approved = await session.execute(
+            text(
+                "UPDATE strategies SET status = 'approved', approved_by = NULL,"
+                " approved_at = now() WHERE id = :id"
+            ),
+            {"id": target},
+        )
+        assert approved.rowcount == 0  # type: ignore[attr-defined]
+        await session.commit()
+    async with db_engine.AsyncSessionLocal() as session:
+        await set_rls_context(session, tenant_id=world.bob.tenant_id)
+        row = (
+            await session.execute(
+                text("SELECT status, approved_at FROM strategies WHERE id = :id"), {"id": target}
+            )
+        ).one()
+    assert row.status == "draft" and row.approved_at is None
