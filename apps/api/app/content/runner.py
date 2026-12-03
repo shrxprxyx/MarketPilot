@@ -60,6 +60,7 @@ def _save(
         tokens_in=made.tokens_in,
         tokens_out=made.tokens_out,
         cost_usd=made.cost_usd,
+        voice_score=made.voice_score,
         warnings=made.warnings,
         created_by=user_id,
     )
@@ -123,7 +124,7 @@ async def run_content_job(db: AsyncSession, tenant_id: UUID, job_id: UUID) -> No
                 content_piece_id=piece.id,
                 label="A",
                 body=made.body,
-                meta={**made.meta, "keywords": made.keywords},
+                meta={**made.meta, "keywords": made.keywords, "voice": made.voice},
                 is_selected=True,
             )
         )

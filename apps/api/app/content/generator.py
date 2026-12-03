@@ -23,6 +23,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.ai import gateway
 from app.ai.providers import Message
 from app.content import platforms
+from app.content.judge import VoiceOutcome, score_voice, voice_context
 from app.content.platforms import Platform
 from app.content.schemas import BlogOutline, ContentDraft
 from app.models.brand_profile import BrandProfile
@@ -76,9 +77,11 @@ class GeneratedContent:
     warnings: list[str]
     provider: str
     model: str
-    tokens_in: int  # the whole run: every call
+    tokens_in: int  # the whole run: every call, the voice judge's included
     tokens_out: int
     cost_usd: Decimal | None  # unknown when any call had no known price
+    voice_score: int | None  # None when the client has no brand profile to score against
+    voice: dict[str, Any]  # the breakdown behind it: the rules, the judge, and any note
 
 
 def count_words(text: str) -> int:
@@ -227,8 +230,11 @@ def _finish(
     warnings: list[str],
     shown: str,
     meta: dict[str, Any],
+    voice: VoiceOutcome,
 ) -> GeneratedContent:
-    costs = [r.cost_usd for r in results]
+    # The run's usage includes the voice judge's call; the model named is the one that wrote it.
+    calls = [*results, *([voice.result] if voice.result else [])]
+    costs = [r.cost_usd for r in calls]
     priced = [c for c in costs if c is not None]
     return GeneratedContent(
         title=draft.title.strip(),
@@ -240,9 +246,11 @@ def _finish(
         warnings=[*warnings, *warnings_for_text(body, shown)],
         provider=results[-1].provider,
         model=results[-1].model,
-        tokens_in=sum(r.tokens_in for r in results),
-        tokens_out=sum(r.tokens_out for r in results),
+        tokens_in=sum(r.tokens_in for r in calls),
+        tokens_out=sum(r.tokens_out for r in calls),
         cost_usd=sum(priced, Decimal(0)) if len(priced) == len(costs) else None,
+        voice_score=voice.score,
+        voice=voice.report,
     )
 
 
@@ -260,6 +268,7 @@ async def generate_blog(
     client_id = client.id
     profile, chunks = await _load(db, tenant_id=tenant_id, client=client, brief=brief)
     inputs = _inputs(client, profile, brief, chunks)
+    voice = voice_context(profile)
     async def ask(
         messages: list[Message], schema: type[T]
     ) -> tuple[T, gateway.GatewayResult]:
@@ -294,9 +303,14 @@ async def generate_blog(
                 f"{BLOG_MAX_WORDS}."
             )
     await _tick(checkpoint, 85, "Draft checked")
+    text = draft.body.strip()
+    scored = await score_voice(
+        db, tenant_id=tenant_id, user_id=user_id, client_id=client_id, context=voice, body=text
+    )
+    await _tick(checkpoint, 95, "Voice scored")
     return _finish(
-        draft, draft.body.strip(), results=results, outline=outline, chunks=chunks,
-        warnings=warnings, shown=_shown(messages), meta=draft.meta.model_dump(),
+        draft, text, results=results, outline=outline, chunks=chunks,
+        warnings=warnings, shown=_shown(messages), meta=draft.meta.model_dump(), voice=scored,
     )
 
 
@@ -321,6 +335,7 @@ async def generate_social(
     client_id = client.id  # see generate_blog: read the ORM objects before any checkpoint
     profile, chunks = await _load(db, tenant_id=tenant_id, client=client, brief=brief)
     inputs = _inputs(client, profile, brief, chunks)
+    voice = voice_context(profile)
     async def ask(
         messages: list[Message], schema: type[T]
     ) -> tuple[T, gateway.GatewayResult]:
@@ -344,9 +359,13 @@ async def generate_social(
         body = draft.body.strip()
     body, warnings = platforms.fit(platform, body)
     await _tick(checkpoint, 80, "Post checked")
+    scored = await score_voice(
+        db, tenant_id=tenant_id, user_id=user_id, client_id=client_id, context=voice, body=body
+    )
+    await _tick(checkpoint, 95, "Voice scored")
     meta = draft.meta.model_dump()
     meta["hashtags"] = _hashtags_in(body, meta["hashtags"])
     return _finish(
         draft, body, results=results, outline=None, chunks=chunks, warnings=warnings,
-        shown=_shown(messages), meta=meta,
+        shown=_shown(messages), meta=meta, voice=scored,
     )

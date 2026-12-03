@@ -100,3 +100,20 @@ def check_rules(
     if parts:
         report.score = _half_up(sum(w * s for w, s in parts), sum(w for w, _ in parts))
     return report
+
+
+# How the two halves make the voice score: the rules the brand set, and a model's judgement of
+# its free-text rules and sample (FR-CON-02).
+RULES_WEIGHT = 60
+JUDGE_WEIGHT = 40
+
+
+def combine(rule_score: int | None, judge_score: int | None) -> int | None:
+    """The voice score from whichever halves exist: a half that does not apply (no terms on the
+    profile) or could not be made (the judge failed) is left out and the other counts fully.
+    None when neither exists."""
+    halves = ((RULES_WEIGHT, rule_score), (JUDGE_WEIGHT, judge_score))
+    parts = [(weight, score) for weight, score in halves if score is not None]
+    if not parts:
+        return None
+    return _half_up(sum(w * s for w, s in parts), sum(w for w, _ in parts))

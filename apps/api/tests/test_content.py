@@ -31,6 +31,7 @@ client = TestClient(app, raise_server_exceptions=False)
 
 _ADMIN = {"email": "cont-admin@example.com", "password": "contpass12345", "tenant_name": "Cont Co"}
 _OTHER = {"email": "cont-other@example.com", "password": "contother12345", "tenant_name": "Cont B"}
+_THIRD = {"email": "cont-third@example.com", "password": "contthird12345", "tenant_name": "Cont C"}
 SAMPLE = "We roast it slow, pour it kind, and never rush a morning."
 OUTLINE = {
     "title": "Cold brew at home",
@@ -55,11 +56,13 @@ def _register(creds: dict[str, str]) -> str:
 def _cleanup() -> None:
     async def _delete() -> None:
         async with db_engine.AsyncSessionLocal() as session:
-            await session.execute(text("DELETE FROM tenants WHERE slug IN ('cont-co', 'cont-b')"))
+            slugs = "'cont-co', 'cont-b', 'cont-c'"
+            await session.execute(text(f"DELETE FROM tenants WHERE slug IN ({slugs})"))
             await session.execute(
                 text(
                     "DELETE FROM users WHERE email IN ('cont-admin@example.com', "
-                    "'cont-other@example.com', 'cont-member@example.com')"
+                    "'cont-other@example.com', 'cont-member@example.com', "
+                    "'cont-third@example.com')"
                 )
             )
             await session.commit()
@@ -75,6 +78,24 @@ def admin_token() -> str:
 @pytest.fixture(scope="module")
 def other_token() -> str:
     return _register(_OTHER)
+
+
+@pytest.fixture(scope="module")
+def judged_token() -> str:
+    """A tenant with a model for content and another for the voice judge (the analysis task)."""
+    token = _register(_THIRD)
+    conn = client.post(
+        "/api/v1/ai/connections",
+        json={"provider": "openai", "label": "judged", "api_key": "sk-judged-key-1234"},
+        headers=_auth(token),
+    )
+    assert conn.status_code == 201, conn.text
+    routes = [
+        {"task_type": task, "connection_id": conn.json()["id"], "model": "gpt-4o-mini"}
+        for task in ("content", "analysis")
+    ]
+    assert client.put("/api/v1/ai/routes", json=routes, headers=_auth(token)).status_code == 200
+    return token
 
 
 @pytest.fixture(scope="module")
@@ -141,6 +162,7 @@ class Model:
         self.blog_words = [1000]  # one entry per blog draft call, in order
         self.social_body = "Fresh beans today #coffee"
         self.garbage = False
+        self.judgement: dict[str, Any] = {"score": 80, "strengths": ["Warm."], "issues": []}
 
     def prompt(self, i: int) -> str:
         return " ".join(m["content"] for m in self.bodies[i]["messages"])
@@ -155,6 +177,8 @@ def model(monkeypatch: pytest.MonkeyPatch) -> Model:
         prompt = " ".join(x["content"] for x in body["messages"])
         if m.garbage:
             content = "this is not json"
+        elif "Score from 0 to 100 how well the draft matches" in prompt:
+            content = json.dumps(m.judgement)
         elif "Write an outline for a blog post" in prompt:
             content = json.dumps(OUTLINE)
         elif "Write the blog post from the outline" in prompt:
@@ -596,3 +620,113 @@ class TestReading:
         assert client.get(listing, headers=_auth(member_token)).status_code == 200
         unknown = f"/api/v1/content/{uuid4()}"
         assert client.get(unknown, headers=_auth(admin_token)).status_code == 404
+
+
+# ---------- the voice score (FR-CON-02) ----------
+
+
+def _usage_of(tenant_id: UUID, client_id: str, task: str) -> int:
+    async def _go() -> int:
+        async with db_engine.AsyncSessionLocal() as s:
+            await set_rls_context(s, tenant_id=tenant_id)
+            return int(
+                await s.scalar(
+                    text("SELECT count(*) FROM usage_logs WHERE task_type = :t "
+                         "AND client_id = CAST(:c AS uuid)"),
+                    {"t": task, "c": client_id},
+                )
+                or 0
+            )
+
+    return asyncio.run(_go())
+
+
+def _with_terms(token: str, client_id: str, **terms: list[str]) -> None:
+    profile = {"voice": "Warm and cheeky", "tone": "Friendly", "sample_text": SAMPLE, **terms}
+    r = client.put(
+        f"/api/v1/clients/{client_id}/brand-profile", json=profile, headers=_auth(token)
+    )
+    assert r.status_code == 200, r.text
+
+
+class TestVoiceScore:
+    def test_without_a_judge_model_the_piece_keeps_the_rule_score_and_a_note(
+        self, admin_token: str, tenant_id: UUID, routed: None, model: Model
+    ) -> None:
+        cid = _new_client(admin_token, "Rules Only Co")
+        _with_terms(admin_token, cid, banned_terms=["fresh"])  # the stub's post says "Fresh"
+        piece = _piece(admin_token, _generate(admin_token, cid, SOCIAL))
+        assert piece["voice_score"] == 75  # one banned term found
+        voice = piece["variations"][0]["meta"]["voice"]
+        assert voice["score"] == 75 and voice["judge"] is None
+        assert voice["rules"]["banned_found"][0]["term"] == "fresh"
+        assert "no model is set up for the analysis task" in voice["note"]
+        assert len(model.bodies) == 1  # the judge was never called
+        assert _usage_of(tenant_id, cid, "analysis") == 0
+
+    def test_with_a_judge_model_the_score_combines_the_rules_and_the_judge(
+        self, judged_token: str, model: Model
+    ) -> None:
+        tenant = UUID(client.get("/api/v1/me", headers=_auth(judged_token)).json()["tenant_id"])
+        cid = _new_client(judged_token, "Judged Co")
+        _with_terms(judged_token, cid, banned_terms=["fresh"])
+        model.judgement = {"score": 80, "strengths": ["Warm."], "issues": ["One stiff line."]}
+        piece = _piece(judged_token, _generate(judged_token, cid, SOCIAL))
+        assert piece["voice_score"] == 77  # rules 75, judge 80, 60 to 40
+        voice = piece["variations"][0]["meta"]["voice"]
+        assert voice["note"] is None
+        assert voice["judge"] == {
+            "score": 80, "strengths": ["Warm."], "issues": ["One stiff line."]
+        }
+        # The judge saw the brand's sample and the draft, as the analysis task, on this client.
+        assert len(model.bodies) == 2
+        judge_prompt = model.prompt(1)
+        assert f"Sample text: {SAMPLE}" in judge_prompt and "Fresh beans today" in judge_prompt
+        assert _usage_of(tenant, cid, "analysis") == 1 and _usage_of(tenant, cid, "content") == 1
+        # The piece's usage is the whole run: the post, and the judge.
+        assert (piece["tokens_in"], piece["tokens_out"]) == (2000, 1000)
+
+    def test_a_banned_term_lowers_the_score_and_a_clean_post_scores_higher(
+        self, judged_token: str, model: Model
+    ) -> None:
+        cid = _new_client(judged_token, "Judged Compare Co")
+        _with_terms(judged_token, cid, banned_terms=["fresh"])
+        dirty = _piece(judged_token, _generate(judged_token, cid, SOCIAL))
+        _with_terms(judged_token, cid, banned_terms=["stale"])  # not in the post any more
+        clean = _piece(judged_token, _generate(judged_token, cid, SOCIAL))
+        assert clean["voice_score"] > dirty["voice_score"]
+        assert (dirty["voice_score"], clean["voice_score"]) == (77, 92)
+
+    def test_a_judge_reply_the_model_cannot_fix_does_not_fail_the_piece(
+        self, judged_token: str, model: Model
+    ) -> None:
+        cid = _new_client(judged_token, "Bad Judge Co")
+        _with_terms(judged_token, cid, banned_terms=["fresh"])
+        model.judgement = {"score": 500}  # outside 0 to 100, every time
+        job = _generate(judged_token, cid, SOCIAL)
+        piece = _piece(judged_token, job)
+        assert piece["voice_score"] == 75
+        assert "not available" in piece["variations"][0]["meta"]["voice"]["note"]
+
+    def test_a_client_without_a_brand_profile_has_no_score_and_no_judge_call(
+        self, judged_token: str, model: Model
+    ) -> None:
+        created = client.post(
+            "/api/v1/clients", json={"name": "No Profile Co"}, headers=_auth(judged_token)
+        )
+        cid = str(created.json()["id"])
+        piece = _piece(judged_token, _generate(judged_token, cid, SOCIAL))
+        assert piece["voice_score"] is None
+        assert piece["variations"][0]["meta"]["voice"]["note"] == (
+            "This client has no brand profile to score against."
+        )
+        assert len(model.bodies) == 1
+
+    def test_the_score_shows_in_the_list(
+        self, judged_token: str, model: Model
+    ) -> None:
+        cid = _new_client(judged_token, "Listed Score Co")
+        _generate(judged_token, cid, SOCIAL)
+        listing = client.get(f"/api/v1/clients/{cid}/content", headers=_auth(judged_token))
+        items = listing.json()["items"]
+        assert items[0]["voice_score"] == 80  # no terms on this profile: the judge alone

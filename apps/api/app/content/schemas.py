@@ -23,3 +23,11 @@ class ContentDraft(BaseModel):
     body: str = Field(min_length=1)  # Markdown for a blog post, plain text for a social post
     meta: ContentMeta = Field(default_factory=ContentMeta)
     keywords: list[str] = []
+
+
+class VoiceJudgement(BaseModel):
+    """The `analysis` task's view of how well a draft sounds like the brand (FR-CON-02)."""
+
+    score: int = Field(ge=0, le=100)
+    strengths: list[str] = Field(default=[], max_length=5)
+    issues: list[str] = Field(default=[], max_length=8)

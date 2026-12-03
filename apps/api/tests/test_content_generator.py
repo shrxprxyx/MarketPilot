@@ -54,21 +54,37 @@ def post(body: str, **over: Any) -> dict[str, Any]:
     return {"title": "Launch post", "body": body, "meta": {"hashtags": []}, "keywords": []} | over
 
 
-class Fake:
-    """Answers each gateway call with the next reply, and records the calls."""
+NO_JUDGE = gateway.NoRouteError("The connection for task 'analysis' is missing or inactive.")
 
-    def __init__(self, *replies: Any, cost: Decimal | None = Decimal("0.001")) -> None:
+
+class Fake:
+    """Answers each content call with the next reply, and records the calls. The voice judge
+    (the analysis task) is answered on its own and recorded apart, so the content calls can be
+    counted as before; unless a test gives it a reply, it is unavailable."""
+
+    def __init__(
+        self, *replies: Any, cost: Decimal | None = Decimal("0.001"), judge: Any = NO_JUDGE
+    ) -> None:
         self.replies = list(replies)
         self.cost = cost
+        self.judge = judge
         self.calls: list[dict[str, Any]] = []
+        self.judge_calls: list[dict[str, Any]] = []
+        self.order: list[Any] = []  # "content" and "judge", in the order the calls were made
 
     async def __call__(self, db: Any, **kw: Any) -> gateway.GatewayResult:
-        self.calls.append(kw)
-        reply = self.replies.pop(0)
+        self.order.append("judge" if kw["task"] == "analysis" else "content")
+        if kw["task"] == "analysis":
+            self.judge_calls.append(kw)
+            reply = self.judge
+        else:
+            self.calls.append(kw)
+            reply = self.replies.pop(0)
         if isinstance(reply, Exception):
             raise reply
         return gateway.GatewayResult(
-            text=json.dumps(reply), parsed=kw["schema"].model_validate(reply), model="stub-model",
+            text=json.dumps(reply), parsed=kw["schema"].model_validate(reply),
+            model="judge-model" if kw["task"] == "analysis" else "stub-model",
             provider="stub", tokens_in=100, tokens_out=50, cost_usd=self.cost,
         )
 
@@ -185,7 +201,7 @@ class TestBlog:
             seen.append((percent, message))
 
         await run_blog(client_row, Fake(OUTLINE, blog()), monkeypatch, checkpoint=checkpoint)
-        assert [p for p, _ in seen] == [5, 40, 85]
+        assert [p for p, _ in seen] == [5, 40, 85, 95]
 
 
 class TestSocial:
@@ -244,7 +260,7 @@ class TestSocial:
             seen.append(percent)
 
         await run_social(client_row, Fake(post("Hi")), monkeypatch, checkpoint=checkpoint)
-        assert seen == [5, 80]
+        assert seen == [5, 80, 95]
 
 
 class TestEveryPrompt:
@@ -334,3 +350,105 @@ class TestGrounding:
                 "excerpt": CHUNK.text,
             }
         ]
+
+
+JUDGED = {"score": 80, "strengths": ["Warm."], "issues": ["One stiff line."]}
+
+
+def profile_with(monkeypatch: pytest.MonkeyPatch, prof: BrandProfile | None) -> None:
+    async def load(*a: Any, **k: Any) -> Any:
+        return prof, [CHUNK]
+
+    monkeypatch.setattr(generator, "_load", load)
+
+
+class TestVoiceScore:
+    BRAND = dict(voice="Warm", tone="Friendly", sample_text=SAMPLE)
+
+    async def test_a_post_is_scored_from_its_final_text_with_the_breakdown(
+        self, client_row: Client, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        profile_with(monkeypatch, BrandProfile(**self.BRAND, banned_terms=["fresh"]))
+        fake = Fake(post("Fresh beans today"), judge=JUDGED)
+        out = await run_social(client_row, fake, monkeypatch)
+        assert out.voice_score == 77  # rules 75 (one banned term), judge 80, 60 to 40
+        assert out.voice["rules"]["banned_found"][0]["term"] == "fresh"
+        assert out.voice["judge"]["score"] == 80 and out.voice["note"] is None
+        [call] = fake.judge_calls
+        assert call["task"] == "analysis" and call["client_id"] == client_row.id
+        assert "Fresh beans today" in call["messages"][1]["content"]
+        assert f"Sample text: {SAMPLE}" in call["messages"][1]["content"]
+
+    async def test_the_judge_reads_the_text_that_was_kept_not_the_one_that_was_cut(
+        self, client_row: Client, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        profile_with(monkeypatch, BrandProfile(**self.BRAND))
+        long = "Roasted fresh every morning. " * 40  # over X's 280 characters, twice
+        fake = Fake(post(long), post(long), judge=JUDGED)
+        out = await run_social(client_row, fake, monkeypatch, "x")
+        judged = fake.judge_calls[0]["messages"][1]["content"]
+        assert out.body.endswith("…") and out.body in judged and long.strip() not in judged
+
+    async def test_a_blog_is_judged_once_after_any_repair_on_the_repaired_draft(
+        self, client_row: Client, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        profile_with(monkeypatch, BrandProfile(**self.BRAND))
+        repaired = blog(body="repaired " + words(1199))
+        fake = Fake(OUTLINE, blog(300), repaired, judge=JUDGED)
+        out = await run_blog(client_row, fake, monkeypatch)
+        assert len(fake.judge_calls) == 1
+        judged = fake.judge_calls[0]["messages"][1]["content"]
+        assert out.body.startswith("repaired") and "repaired word" in judged
+        assert out.voice_score == 80  # no terms on this profile: the judge counts fully
+
+    async def test_the_judge_is_called_after_the_text_is_final_and_before_voice_scored(
+        self, client_row: Client, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        profile_with(monkeypatch, BrandProfile(**self.BRAND))
+        fake = Fake(post("Hello"), judge=JUDGED)
+
+        async def checkpoint(percent: int, message: str) -> None:
+            fake.order.append(percent)
+
+        await run_social(client_row, fake, monkeypatch, checkpoint=checkpoint)
+        assert fake.order == [5, "content", 80, "judge", 95]
+
+    async def test_the_run_includes_the_judges_usage_but_names_the_model_that_wrote_it(
+        self, client_row: Client, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        profile_with(monkeypatch, BrandProfile(**self.BRAND))
+        out = await run_social(client_row, Fake(post("Hello"), judge=JUDGED), monkeypatch)
+        assert (out.tokens_in, out.tokens_out) == (200, 100)  # the post, and the judge
+        assert out.cost_usd == Decimal("0.002")
+        assert out.model == "stub-model"
+        unpriced = Fake(post("Hello"), judge=JUDGED, cost=None)
+        out = await run_social(client_row, unpriced, monkeypatch)
+        assert out.cost_usd is None  # an unpriced call anywhere keeps the cost unknown
+
+    @pytest.mark.parametrize(
+        "failure",
+        [
+            NO_JUDGE,
+            gateway.BudgetExceededError("Monthly AI budget reached."),
+            gateway.GatewayError("The model did not answer in time."),
+        ],
+    )
+    async def test_a_judge_that_cannot_run_never_fails_the_piece(
+        self, client_row: Client, monkeypatch: pytest.MonkeyPatch, failure: Exception
+    ) -> None:
+        profile_with(monkeypatch, BrandProfile(**self.BRAND, banned_terms=["fresh"]))
+        out = await run_social(client_row, Fake(post("Fresh beans"), judge=failure), monkeypatch)
+        assert out.body == "Fresh beans"  # the piece is made
+        assert out.voice_score == 75  # from the brand's own rules
+        assert out.voice["judge"] is None
+        assert out.voice["note"].startswith("The voice judge was not available")
+        assert (out.tokens_in, out.tokens_out) == (100, 50)  # only the call that was made
+
+    async def test_a_client_with_no_brand_profile_has_no_score_and_no_judge_call(
+        self, client_row: Client, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        profile_with(monkeypatch, None)
+        fake = Fake(post("Hello"), judge=JUDGED)
+        out = await run_social(client_row, fake, monkeypatch)
+        assert out.voice_score is None and fake.judge_calls == []
+        assert out.voice["note"] == "This client has no brand profile to score against."
