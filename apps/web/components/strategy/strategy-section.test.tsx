@@ -44,6 +44,7 @@ let pending = false;
 let progress: { progress: number; message: string | null } | null = null;
 const generate = vi.fn();
 const approve = vi.fn();
+const cancel = vi.fn();
 vi.mock("@/lib/queries/strategies", () => ({
   useStrategies: () => list,
   useApproveStrategy: () => ({ mutateAsync: (...a: unknown[]) => approve(...a), isPending: false }),
@@ -51,6 +52,7 @@ vi.mock("@/lib/queries/strategies", () => ({
     mutateAsync: (...a: unknown[]) => generate(...a),
     isPending: pending,
     progress,
+    cancel: () => cancel(),
   }),
 }));
 
@@ -105,6 +107,7 @@ beforeEach(() => {
   estimateArgs.length = 0;
   generate.mockReset();
   approve.mockReset();
+  cancel.mockReset();
   useSession.getState().clear();
 });
 
@@ -431,5 +434,19 @@ describe("approval", () => {
     render(<StrategySection clientId="c1" />);
     await userEvent.click(screen.getByRole("button", { name: "Approve" }));
     expect(await screen.findByText("Another version was approved first.")).toBeInTheDocument();
+  });
+});
+
+describe("cancelling a generation", () => {
+  it("offers Cancel only while generating and asks the job to stop", async () => {
+    as("manager");
+    const { rerender } = render(<StrategySection clientId="c1" />);
+    expect(screen.queryByRole("button", { name: "Cancel" })).not.toBeInTheDocument();
+    pending = true;
+    cancel.mockResolvedValue(null);
+    rerender(<StrategySection clientId="c1" />);
+    await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(cancel).toHaveBeenCalledTimes(1);
+    expect(await screen.findByRole("button", { name: "Cancelling…" })).toBeDisabled();
   });
 });

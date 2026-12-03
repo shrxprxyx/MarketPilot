@@ -102,6 +102,7 @@ function waitForJob(jobId: string, onProgress: (p: GenerationProgress) => void):
 export function useGenerateStrategy(clientId: string) {
   const qc = useQueryClient();
   const [progress, setProgress] = useState<GenerationProgress | null>(null);
+  const [jobId, setJobId] = useState<string | null>(null);
   const mutation = useMutation({
     mutationFn: async (v: { month: string }) => {
       const request = `${clientId}:${v.month}`;
@@ -116,7 +117,11 @@ export function useGenerateStrategy(clientId: string) {
       });
       pendingKeys.delete(request); // the job exists; a later click is a new generation
       setProgress({ progress: 0, message: "Queued" });
+      setJobId(started.job_id);
       const job = await waitForJob(started.job_id, setProgress);
+      if (job.status === "cancelled") {
+        throw new ApiError(499, "Cancelled", "Generation was cancelled. No strategy was saved.");
+      }
       const id = job.result_ref?.strategy_id;
       if (job.status !== "succeeded" || typeof id !== "string") {
         const detail = job.error ?? "The strategy was not generated.";
@@ -130,8 +135,12 @@ export function useGenerateStrategy(clientId: string) {
     },
     onSettled: () => {
       setProgress(null);
+      setJobId(null);
       qc.invalidateQueries({ queryKey: ["budget"] }); // the calls made change this month's spend
     },
   });
-  return { ...mutation, progress };
+  // The job stops at its next checkpoint; calls already made stay in the usage log.
+  const cancel = () =>
+    jobId ? apiFetch(`/jobs/${jobId}`, { method: "DELETE" }) : Promise.resolve(null);
+  return { ...mutation, progress, cancel };
 }

@@ -6,9 +6,13 @@ import { useApproveStrategy, useGenerateStrategy, useStrategies } from "@/lib/qu
 
 const calls: { path: string; init?: RequestInit }[] = [];
 let postFails = false;
+// When set, the job's last event is held back until the job is cancelled.
+let holdFinal = false;
+let releaseFinal: (() => void) | null = null;
 vi.mock("@/lib/api/client", () => ({
   apiFetch: async (path: string, init?: RequestInit) => {
     calls.push({ path, init });
+    if (init?.method === "DELETE") releaseFinal?.();
     if (init?.method === "POST" && postFails) throw new Error("connection lost");
     if (init?.method === "POST") return { job_id: "j1", strategy_id: null };
     if (path === "/strategies/s1") return { id: "s1" };
@@ -25,8 +29,7 @@ vi.mock("@/lib/api/job-stream", () => ({
     queueMicrotask(() =>
       h.onEvent({ job_id: "j1", type: "strategy", status: "running", progress: 40, message: "Plan written", error: null, result_ref: null }),
     );
-    setTimeout(
-      () =>
+    const last = () =>
         h.onEvent({
           job_id: "j1",
           type: "strategy",
@@ -36,9 +39,9 @@ vi.mock("@/lib/api/job-stream", () => ({
           error: null,
           result_ref: { strategy_id: "s1" },
           ...finish,
-        }),
-      5,
-    );
+        });
+    if (holdFinal) releaseFinal = last;
+    else setTimeout(last, 5);
     return stopWatching;
   },
 }));
@@ -51,6 +54,8 @@ beforeEach(() => {
   calls.length = 0;
   postFails = false;
   finish = {};
+  holdFinal = false;
+  releaseFinal = null;
   stopWatching.mockClear();
 });
 
@@ -199,5 +204,35 @@ describe("strategy hooks", () => {
       () =>
         expect(calls.filter((c) => c.path === "/clients/c1/strategies?limit=100").length).toBe(2),
     );
+  });
+
+  it("cancels the running job with a DELETE", async () => {
+    finish = { status: "cancelled", result_ref: null, message: "Cancelled" };
+    holdFinal = true;
+    const { result } = renderHook(() => useGenerateStrategy("c1"), { wrapper });
+    let run: Promise<unknown> = Promise.resolve();
+    act(() => {
+      run = result.current.mutateAsync({ month: "2026-12" }).catch((e) => e);
+    });
+    await waitFor(() => expect(result.current.progress?.progress).toBe(40));
+    await act(async () => {
+      await result.current.cancel();
+    });
+    const del = calls.find((c) => c.path === "/jobs/j1");
+    expect(del?.init?.method).toBe("DELETE");
+    let error: unknown;
+    await act(async () => {
+      error = await run;
+    });
+    expect(error).toBeInstanceOf(ApiError);
+    expect((error as ApiError).detail).toMatch(/cancelled/i);
+  });
+
+  it("has nothing to cancel when no job is running", async () => {
+    const { result } = renderHook(() => useGenerateStrategy("c1"), { wrapper });
+    await act(async () => {
+      await result.current.cancel();
+    });
+    expect(calls.some((c) => c.init?.method === "DELETE")).toBe(false);
   });
 });

@@ -45,6 +45,7 @@ export function StrategySection({ clientId }: { clientId: string }) {
   // The estimate the user saw when they started a generation, kept with the strategy it made.
   const [quote, setQuote] = useState<{ id: string; max: string | null } | null>(null);
   const [error, setError] = useState<{ status: number; detail: string } | null>(null);
+  const [cancelling, setCancelling] = useState(false);
 
   const items = data ?? [];
   const shown = picked ?? items[0];
@@ -52,6 +53,15 @@ export function StrategySection({ clientId }: { clientId: string }) {
   const approvedNow = shown
     ? items.find((s) => s.month === shown.month && s.status === "approved" && s.id !== shown.id)
     : undefined;
+
+  async function stop() {
+    setCancelling(true);
+    try {
+      await generate.cancel();
+    } catch {
+      setCancelling(false); // the job may have just finished; the run's own result shows next
+    }
+  }
 
   async function approveShown(s: Strategy) {
     setError(null);
@@ -68,6 +78,7 @@ export function StrategySection({ clientId }: { clientId: string }) {
 
   async function run() {
     setError(null);
+    setCancelling(false);
     try {
       const quoted = estimate ? estimate.cost_max_usd : undefined;
       const made = await generate.mutateAsync({ month });
@@ -109,6 +120,16 @@ export function StrategySection({ clientId }: { clientId: string }) {
           >
             {generate.isPending ? "Generating…" : hasMonth ? "Regenerate" : "Generate strategy"}
           </Button>
+          {generate.isPending && (
+            <Button
+              variant="outline"
+              className="h-11 cursor-pointer px-4"
+              disabled={cancelling}
+              onClick={stop}
+            >
+              {cancelling ? "Cancelling…" : "Cancel"}
+            </Button>
+          )}
         </div>
       )}
       {canWrite && blocked && (
