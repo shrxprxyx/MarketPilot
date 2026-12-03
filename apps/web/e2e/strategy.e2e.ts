@@ -50,6 +50,32 @@ test("strategy runs on the tenant's own model with sources and cost", async ({ p
         .getByRole("listitem", { name: /^\w+ 10, 1 item$/ })
         .getByRole("button", { name: "email Launch week" }),
     ).toBeVisible();
+    // Then drag it to another day with the mouse, in steps so the drag really starts.
+    const chip = panel
+      .getByRole("listitem", { name: /^\w+ 10, 1 item$/ })
+      .getByRole("button", { name: "email Launch week" });
+    const targetDay = panel.getByRole("listitem", { name: /^\w+ 12, 0 items$/ });
+    await chip.scrollIntoViewIfNeeded();
+    const from = (await chip.boundingBox())!;
+    const to = (await targetDay.boundingBox())!;
+    await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(to.x + to.width / 2, to.y + to.height / 2, { steps: 15 });
+    await page.mouse.up();
+    await expect(
+      panel
+        .getByRole("listitem", { name: /^\w+ 12, 1 item$/ })
+        .getByRole("button", { name: "email Launch week" }),
+    ).toBeVisible();
+    await expect(panel.getByRole("listitem", { name: /^\w+ 10, 0 items$/ })).toBeVisible();
+    // The move was saved, not just drawn: it is still there after a reload.
+    await page.reload();
+    await page.getByRole("tab", { name: "Strategy" }).click();
+    await expect(
+      panel
+        .getByRole("listitem", { name: /^\w+ 12, 1 item$/ })
+        .getByRole("button", { name: "email Launch week" }),
+    ).toBeVisible();
 
     // Add knowledge and wait for the worker to index it.
     await page.getByRole("tab", { name: "Knowledge" }).click();

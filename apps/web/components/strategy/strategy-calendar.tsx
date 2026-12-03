@@ -1,5 +1,15 @@
 "use client";
 
+import {
+  DndContext,
+  DragOverlay,
+  PointerSensor,
+  useDraggable,
+  useDroppable,
+  useSensor,
+  useSensors,
+  type DragEndEvent,
+} from "@dnd-kit/core";
 import { useState } from "react";
 import { FormError } from "@/components/auth/auth-card";
 import { Button } from "@/components/ui/button";
@@ -172,10 +182,69 @@ function ItemDialog({
   );
 }
 
+function ItemChip({
+  item,
+  canEdit,
+  onOpen,
+}: {
+  item: CalendarItem;
+  canEdit: boolean;
+  onOpen: () => void;
+}) {
+  const { attributes, listeners, setNodeRef, isDragging } = useDraggable({
+    id: item.id,
+    disabled: !canEdit,
+  });
+  return (
+    <button
+      ref={setNodeRef}
+      type="button"
+      {...(canEdit ? { ...listeners, ...attributes } : {})}
+      onClick={onOpen}
+      className={`rounded border px-1.5 py-1 text-left text-xs hover:bg-muted ${
+        canEdit ? "cursor-grab" : "cursor-pointer"
+      } ${isDragging ? "opacity-40" : ""}`}
+    >
+      <span className="font-medium">{item.channel}</span> {item.topic}
+      {item.status !== "planned" && (
+        <span className="text-muted-foreground"> · {item.status}</span>
+      )}
+    </button>
+  );
+}
+
+function DayCell({
+  date,
+  label,
+  children,
+}: {
+  date: string;
+  label: string;
+  children: React.ReactNode;
+}) {
+  const { setNodeRef, isOver } = useDroppable({ id: date });
+  return (
+    <li
+      ref={setNodeRef}
+      aria-label={label}
+      className={`flex min-h-24 flex-col gap-1 p-1.5 ${isOver ? "bg-muted" : "bg-background"}`}
+    >
+      {children}
+    </li>
+  );
+}
+
+// dnd-kit reads this aloud for each draggable item. Keyboard dragging is not offered: Enter or
+// Space on an item opens it, and its date field moves it.
+const SCREEN_READER = {
+  draggable:
+    "Drag with a pointer to move this item to another day, or press Enter to open it and change its date.",
+};
+
 /**
- * The month's content calendar of one strategy version. Every item opens a dialog; with
- * `canEdit` it can be moved with a date field (which is also the keyboard way to move it).
- * `canEdit` is cosmetic: the API refuses members and superseded versions either way.
+ * The month's content calendar of one strategy version. Drag an item to another day, or open
+ * it and change its date (which is also the keyboard way). `canEdit` is cosmetic: the API
+ * refuses members and superseded versions either way.
  */
 export function StrategyCalendar({
   strategyId,
@@ -187,13 +256,31 @@ export function StrategyCalendar({
   canEdit: boolean;
 }) {
   const { data, isLoading, isError } = useStrategyCalendar(strategyId);
+  const update = useUpdateCalendarItem(strategyId);
   const [open, setOpen] = useState<CalendarItem | null>(null);
+  const [dragging, setDragging] = useState<CalendarItem | null>(null);
+  const [moveError, setMoveError] = useState<string | null>(null);
+  // A small distance keeps a plain click on an item opening it instead of starting a drag.
+  const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 8 } }));
 
   if (isLoading) return <Skeleton data-testid="calendar-skeleton" className="h-40 w-full" />;
   if (isError)
     return <p className="text-sm text-muted-foreground">Couldn&apos;t load the calendar.</p>;
   const items = data ?? [];
   const day = (d: number) => `${month}-${String(d).padStart(2, "0")}`;
+
+  async function drop({ active, over }: DragEndEvent) {
+    setDragging(null);
+    const item = items.find((it) => it.id === active.id);
+    const target = over?.id;
+    if (!item || typeof target !== "string" || target === item.publish_date) return;
+    setMoveError(null);
+    try {
+      await update.mutateAsync({ id: item.id, patch: { publish_date: target } });
+    } catch (err) {
+      setMoveError(err instanceof ApiError ? err.detail : "Could not move the item. Try again.");
+    }
+  }
 
   return (
     <section aria-labelledby="calendar-heading" className="flex flex-col gap-4">
@@ -206,45 +293,71 @@ export function StrategyCalendar({
           regenerate the month to get one.
         </p>
       ) : (
-        <div className="overflow-x-auto">
-          <div className="min-w-[42rem]">
-            <div aria-hidden className="grid grid-cols-7 gap-px pb-1 text-xs text-muted-foreground">
-              {WEEKDAYS.map((w) => (
-                <span key={w}>{w}</span>
-              ))}
+        <>
+          {canEdit && (
+            <p className="text-sm text-muted-foreground">
+              Drag an item to another day, or open it to change its date.
+            </p>
+          )}
+          {moveError && (
+            <p role="alert" className="text-sm text-destructive">
+              {moveError}
+            </p>
+          )}
+          <DndContext
+            sensors={sensors}
+            accessibility={{ screenReaderInstructions: SCREEN_READER }}
+            onDragStart={({ active }) =>
+              setDragging(items.find((it) => it.id === active.id) ?? null)
+            }
+            onDragEnd={drop}
+            onDragCancel={() => setDragging(null)}
+          >
+            <div className="overflow-x-auto">
+              <div className="min-w-[42rem]">
+                <div
+                  aria-hidden
+                  className="grid grid-cols-7 gap-px pb-1 text-xs text-muted-foreground"
+                >
+                  {WEEKDAYS.map((w) => (
+                    <span key={w}>{w}</span>
+                  ))}
+                </div>
+                <ol className="grid grid-cols-7 gap-px bg-border">
+                  {monthWeeks(month)
+                    .flat()
+                    .map((d, i) => {
+                      if (d === null)
+                        return <li key={`blank-${i}`} aria-hidden className="bg-muted/30" />;
+                      const here = items.filter((it) => it.publish_date === day(d));
+                      const count = `${here.length} ${here.length === 1 ? "item" : "items"}`;
+                      return (
+                        <DayCell key={d} date={day(d)} label={`${dayName(month, d)}, ${count}`}>
+                          <span className="text-xs text-muted-foreground">{d}</span>
+                          {here.map((it) => (
+                            <ItemChip
+                              key={it.id}
+                              item={it}
+                              canEdit={canEdit}
+                              onOpen={() => setOpen(it)}
+                            />
+                          ))}
+                        </DayCell>
+                      );
+                    })}
+                </ol>
+              </div>
             </div>
-            <ol className="grid grid-cols-7 gap-px bg-border">
-              {monthWeeks(month)
-                .flat()
-                .map((d, i) => {
-                  if (d === null) return <li key={`blank-${i}`} aria-hidden className="bg-muted/30" />;
-                  const here = items.filter((it) => it.publish_date === day(d));
-                  return (
-                    <li
-                      key={d}
-                      aria-label={`${dayName(month, d)}, ${here.length} ${here.length === 1 ? "item" : "items"}`}
-                      className="flex min-h-24 flex-col gap-1 bg-background p-1.5"
-                    >
-                      <span className="text-xs text-muted-foreground">{d}</span>
-                      {here.map((it) => (
-                        <button
-                          key={it.id}
-                          type="button"
-                          onClick={() => setOpen(it)}
-                          className="cursor-pointer rounded border px-1.5 py-1 text-left text-xs hover:bg-muted"
-                        >
-                          <span className="font-medium">{it.channel}</span> {it.topic}
-                          {it.status !== "planned" && (
-                            <span className="text-muted-foreground"> · {it.status}</span>
-                          )}
-                        </button>
-                      ))}
-                    </li>
-                  );
-                })}
-            </ol>
-          </div>
-        </div>
+            {/* Drawn above the page, so the scrolling grid cannot clip the item being dragged. */}
+            <DragOverlay>
+              {dragging && (
+                <div className="rounded border bg-background px-1.5 py-1 text-xs shadow-md">
+                  <span className="font-medium">{dragging.channel}</span> {dragging.topic}
+                </div>
+              )}
+            </DragOverlay>
+          </DndContext>
+        </>
       )}
       {open && (
         <ItemDialog

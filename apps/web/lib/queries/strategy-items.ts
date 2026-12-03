@@ -73,15 +73,31 @@ export function useStrategyCalendar(strategyId: string) {
   });
 }
 
-/** Moves an item or changes its channel, topic or status; refused on a superseded version. */
+/**
+ * Moves an item or changes its channel, topic or status; refused on a superseded version.
+ * The calendar shows the change at once and goes back to what the server has if it refuses,
+ * so a dragged item lands on its new day without waiting for the answer.
+ */
 export function useUpdateCalendarItem(strategyId: string) {
   const qc = useQueryClient();
+  const key = ["strategy-calendar", strategyId];
   return useMutation({
     mutationFn: ({ id, patch }: { id: string; patch: CalendarPatch }) =>
       apiFetch<CalendarItem>(`/calendar-items/${id}`, {
         method: "PATCH",
         body: JSON.stringify(patch),
       }),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["strategy-calendar", strategyId] }),
+    onMutate: async ({ id, patch }) => {
+      await qc.cancelQueries({ queryKey: key });
+      const previous = qc.getQueryData<CalendarItem[]>(key);
+      qc.setQueryData<CalendarItem[]>(key, (items) =>
+        items?.map((item) => (item.id === id ? { ...item, ...patch } : item)),
+      );
+      return { previous };
+    },
+    onError: (_error, _vars, context) => {
+      if (context?.previous) qc.setQueryData(key, context.previous);
+    },
+    onSettled: () => qc.invalidateQueries({ queryKey: key }),
   });
 }
