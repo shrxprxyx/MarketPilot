@@ -101,3 +101,16 @@ export function useSocialMetrics(accountId: string) {
     queryFn: () => apiFetch<SocialMetrics>(`/social-accounts/${accountId}/metrics`),
   });
 }
+
+// Each field's accepted column names; the first is the one to use. Posts differ by platform,
+// daily totals do not.
+type Columns = Record<string, string[]>;
+export type SocialTemplates = { posts: Record<Platform, Columns>; daily: Columns };
+
+export function useSocialTemplates() {
+  return useQuery({
+    queryKey: ["social-templates"],
+    queryFn: () => apiFetch<SocialTemplates>("/social-templates"),
+    staleTime: Infinity, // fixed by the API's importer
+  });
+}

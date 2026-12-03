@@ -16,6 +16,7 @@ import {
   useImportExport,
   useSocialAccounts,
   useSocialMetrics,
+  useSocialTemplates,
   type DateOrder,
   type ImportKind,
   type ImportResult,
@@ -35,6 +36,37 @@ const message = (e: unknown) =>
 const num = (n: number | null | undefined) => (n == null ? "–" : n.toLocaleString());
 
 // ─── Import with preview ─────────────────────────────────────────────────────
+
+// The one column an export must have; the others are optional and read when present.
+const REQUIRED_FIELD: Record<ImportKind, string> = { posts: "posted_at", daily: "day" };
+
+function ExpectedColumns({ platform, kind }: { platform: Platform; kind: ImportKind }) {
+  const templates = useSocialTemplates().data;
+  const columns = templates && (kind === "posts" ? templates.posts[platform] : templates.daily);
+  if (!columns) return null;
+  return (
+    <details className="text-sm">
+      <summary className="w-fit cursor-pointer text-muted-foreground underline underline-offset-4">
+        Which columns does the file need?
+      </summary>
+      <p className="mt-2 text-muted-foreground">
+        CSV with a header row, or JSON as a list of objects. Names are not case sensitive. Only the
+        date column is required; the rest are read when present.
+      </p>
+      <ul className="mt-2 flex flex-col gap-1">
+        {Object.entries(columns).map(([field, names]) => (
+          <li key={field}>
+            <code className="font-mono">{names[0]}</code>
+            {field === REQUIRED_FIELD[kind] && " (required)"}
+            {names.length > 1 && (
+              <span className="text-muted-foreground"> · also read as {names.slice(1).join(", ")}</span>
+            )}
+          </li>
+        ))}
+      </ul>
+    </details>
+  );
+}
 
 function ImportPanel({ account }: { account: SocialAccount }) {
   const importer = useImportExport(account.id);
@@ -116,6 +148,7 @@ function ImportPanel({ account }: { account: SocialAccount }) {
           Preview
         </Button>
       </div>
+      <ExpectedColumns platform={account.platform} kind={kind} />
       <FormError message={error} />
       {preview && (
         <div className="flex flex-col gap-2 text-sm">

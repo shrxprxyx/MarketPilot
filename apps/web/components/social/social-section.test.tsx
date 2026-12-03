@@ -38,8 +38,17 @@ vi.mock("@/components/insights/insights-panel", () => ({
 const add = vi.fn();
 const remove = vi.fn();
 const importer = vi.fn();
+const templates = {
+  posts: {
+    facebook: { posted_at: ["publish_time", "posted_at", "date"], likes: ["reactions", "likes"] },
+    instagram: { posted_at: ["publish_time"], likes: ["likes"] },
+    linkedin: { posted_at: ["created_date"], likes: ["reactions"] },
+  },
+  daily: { day: ["date", "day"], followers: ["followers", "total_followers"] },
+};
 vi.mock("@/lib/queries/social", async (orig) => ({
   ...(await orig<typeof import("@/lib/queries/social")>()),
+  useSocialTemplates: () => ({ data: templates }),
   useSocialAccounts: () => accounts,
   useSocialMetrics: () => metricsState,
   useAddSocialAccount: () => ({ mutateAsync: (...a: unknown[]) => add(...a), isPending: false }),
@@ -205,5 +214,25 @@ describe("import", () => {
     await userEvent.click(screen.getByRole("button", { name: "Preview" }));
     expect(await screen.findByText("The file is not valid JSON.")).toBeInTheDocument();
     expect(importer).toHaveBeenLastCalledWith(expect.objectContaining({ format: "json" }));
+  });
+});
+
+describe("expected columns", () => {
+  it("lists the columns for the account's platform, marking the date as required", () => {
+    as("manager");
+    render(<SocialSection clientId="c1" />);
+    expect(screen.getByText("Which columns does the file need?")).toBeInTheDocument();
+    expect(screen.getByText("publish_time")).toBeInTheDocument();
+    expect(screen.getByText("(required)", { exact: false })).toBeInTheDocument();
+    expect(screen.getByText(/also read as posted_at, date/)).toBeInTheDocument();
+    expect(screen.getByText("reactions")).toBeInTheDocument();
+  });
+
+  it("switches to the daily totals columns with the export type", async () => {
+    as("manager");
+    render(<SocialSection clientId="c1" />);
+    await userEvent.selectOptions(screen.getByLabelText("Export type"), "daily");
+    expect(screen.getByText("followers")).toBeInTheDocument();
+    expect(screen.queryByText("publish_time")).not.toBeInTheDocument();
   });
 });
