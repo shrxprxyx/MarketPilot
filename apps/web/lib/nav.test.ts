@@ -24,6 +24,7 @@ describe("navFor", () => {
       "AI models",
       "Usage",
       "Agency",
+      "Audit log",
     ]);
     expect(navFor("admin").map((s) => s.label)).toEqual([
       "A · WORKSPACE",
@@ -34,7 +35,7 @@ describe("navFor", () => {
 
   it("numbers items continuously across sections", () => {
     const numbers = navFor("admin").flatMap((s) => s.items.map((i) => i.number));
-    expect(numbers).toEqual(["01", "02", "03", "04", "05", "06"]);
+    expect(numbers).toEqual(["01", "02", "03", "04", "05", "06", "07"]);
   });
 
   it("numbers a manager's items 01 to 04 with no gap", () => {
@@ -64,6 +65,7 @@ describe("pageLabel", () => {
     expect(pageLabel("/")).toBe("Dashboard");
     expect(pageLabel("/team")).toBe("Team");
     expect(pageLabel("/settings/ai")).toBe("AI models");
+    expect(pageLabel("/settings/audit-log")).toBe("Audit log");
   });
 
   it("uses the parent item for nested routes", () => {
