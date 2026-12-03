@@ -19,6 +19,15 @@ import {
   type BrandProfileInput,
 } from "@/lib/queries/brand-profile";
 
+// Mirrors the limits on a list of terms in apps/api/app/api/v1/clients.py.
+const MAX_TERMS = 100;
+const MAX_TERM_LENGTH = 100;
+const termsRule = (text: string) => {
+  const terms = toList(text) ?? [];
+  return terms.length <= MAX_TERMS && terms.every((t) => t.length <= MAX_TERM_LENGTH);
+};
+const TERMS_MESSAGE = `At most ${MAX_TERMS} words or phrases, each ${MAX_TERM_LENGTH} characters or fewer`;
+
 // Mirrors BrandProfileIn in apps/api/app/api/v1/clients.py (voice and tone are max 120).
 const schema = z.object({
   voice: z.string().max(120, "Voice must be 120 characters or fewer"),
@@ -27,6 +36,8 @@ const schema = z.object({
   keywords: z.string(),
   do_rules: z.string(),
   dont_rules: z.string(),
+  banned_terms: z.string().refine(termsRule, TERMS_MESSAGE),
+  required_terms: z.string().refine(termsRule, TERMS_MESSAGE),
   sample_text: z.string(),
 });
 type Values = z.infer<typeof schema>;
@@ -38,6 +49,8 @@ const valuesOf = (p: BrandProfile | null): Values => ({
   keywords: fromList(p?.keywords),
   do_rules: fromList(p?.do_rules),
   dont_rules: fromList(p?.dont_rules),
+  banned_terms: fromList(p?.banned_terms),
+  required_terms: fromList(p?.required_terms),
   sample_text: p?.sample_text ?? "",
 });
 
@@ -74,6 +87,8 @@ function ProfileFields({
       keywords: toList(v.keywords),
       do_rules: toList(v.do_rules),
       dont_rules: toList(v.dont_rules),
+      banned_terms: toList(v.banned_terms),
+      required_terms: toList(v.required_terms),
       sample_text: textOrNull(v.sample_text),
     };
     try {
@@ -110,6 +125,24 @@ function ProfileFields({
           label="Don't rules (one per line)"
           {...ro}
           {...register("dont_rules")}
+        />
+      </div>
+      <div className="grid gap-5 sm:grid-cols-2">
+        <TextareaField
+          id="bp-banned"
+          label="Banned words and phrases (one per line)"
+          hint="Checked in every piece of content: each one found lowers its voice score."
+          error={errors.banned_terms?.message}
+          {...ro}
+          {...register("banned_terms")}
+        />
+        <TextareaField
+          id="bp-required"
+          label="Words and phrases to use (one per line)"
+          hint="Content should work these in where they fit; missing ones lower its voice score."
+          error={errors.required_terms?.message}
+          {...ro}
+          {...register("required_terms")}
         />
       </div>
       <TextareaField

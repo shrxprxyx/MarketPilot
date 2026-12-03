@@ -13,6 +13,8 @@ const profile = {
   keywords: ["dogs", "treats"],
   do_rules: ["Use emojis"],
   dont_rules: null,
+  banned_terms: ["cheap", "world-class"],
+  required_terms: null,
   sample_text: "Hi there",
 };
 
@@ -115,6 +117,8 @@ describe("BrandProfileForm", () => {
       keywords: ["dogs", "treats"],
       do_rules: ["Use emojis"],
       dont_rules: null,
+      banned_terms: ["cheap", "world-class"],
+      required_terms: null,
       sample_text: "Hi there",
     });
   });
@@ -135,8 +139,60 @@ describe("BrandProfileForm", () => {
       keywords: ["a", "b"],
       do_rules: null,
       dont_rules: null,
+      banned_terms: null,
+      required_terms: null,
       sample_text: null,
     });
+  });
+
+  it("shows the banned and required terms, one per line, and saves edits to them", async () => {
+    as("manager");
+    save.mockResolvedValue({});
+    render(<BrandProfileForm clientId="c1" />);
+    const banned = screen.getByLabelText("Banned words and phrases (one per line)");
+    expect(banned).toHaveValue("cheap\nworld-class");
+    expect(screen.getByLabelText("Words and phrases to use (one per line)")).toHaveValue("");
+    await userEvent.type(banned, "{Enter}  bargain  {Enter}");
+    await userEvent.type(
+      screen.getByLabelText("Words and phrases to use (one per line)"),
+      "small batch",
+    );
+    await userEvent.click(saveBtn());
+    await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
+    expect(save.mock.calls[0][0]).toMatchObject({
+      banned_terms: ["cheap", "world-class", "bargain"],
+      required_terms: ["small batch"],
+    });
+  });
+
+  it("explains what the terms do, so nobody wonders why they are there", () => {
+    as("manager");
+    render(<BrandProfileForm clientId="c1" />);
+    expect(screen.getByText(/each one found lowers its voice score/i)).toBeInTheDocument();
+    expect(screen.getByText(/missing ones lower its voice score/i)).toBeInTheDocument();
+  });
+
+  it("blocks a term longer than 100 characters, and more than 100 terms, without sending", async () => {
+    as("manager");
+    render(<BrandProfileForm clientId="c1" />);
+    const required = screen.getByLabelText("Words and phrases to use (one per line)");
+    await userEvent.click(required);
+    await userEvent.paste("x".repeat(101));
+    await userEvent.click(saveBtn());
+    expect(await screen.findByText(/each 100 characters or fewer/i)).toBeInTheDocument();
+    await userEvent.clear(required);
+    await userEvent.click(required);
+    await userEvent.paste(Array.from({ length: 101 }, (_, i) => `term ${i}`).join("\n"));
+    await userEvent.click(saveBtn());
+    expect(await screen.findByText(/at most 100 words or phrases/i)).toBeInTheDocument();
+    expect(save).not.toHaveBeenCalled();
+  });
+
+  it("keeps the terms read-only for a member", () => {
+    as("member");
+    render(<BrandProfileForm clientId="c1" />);
+    expect(screen.getByLabelText("Banned words and phrases (one per line)")).toHaveAttribute("readonly");
+    expect(screen.getByLabelText("Words and phrases to use (one per line)")).toHaveAttribute("readonly");
   });
 
   it("blocks a voice longer than 120 characters without sending", async () => {

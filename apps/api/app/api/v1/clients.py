@@ -82,6 +82,13 @@ class ClientListOut(BaseModel):
     next_cursor: str | None
 
 
+# A word or phrase, trimmed, never empty; a list of them is bounded.
+Terms = Annotated[
+    list[Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]],
+    Field(max_length=100),
+]
+
+
 class BrandProfileIn(BaseModel):
     voice: str | None = Field(default=None, max_length=120)
     tone: str | None = Field(default=None, max_length=120)
@@ -89,6 +96,8 @@ class BrandProfileIn(BaseModel):
     keywords: list[str] | None = None
     do_rules: list[str] | None = None
     dont_rules: list[str] | None = None
+    banned_terms: Terms | None = None
+    required_terms: Terms | None = None
     sample_text: str | None = None
 
 

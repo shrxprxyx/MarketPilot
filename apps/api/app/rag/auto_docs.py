@@ -59,6 +59,8 @@ def render_brand_profile(profile: BrandProfile, *, include_sample: bool = False)
         + field_line("Keywords", profile.keywords)
         + field_line("Do", profile.do_rules)
         + field_line("Don't", profile.dont_rules)
+        + field_line("Never use these words or phrases", profile.banned_terms)
+        + field_line("Use these where they fit", profile.required_terms)
     )
     if include_sample:
         body += field_line("Sample text", profile.sample_text)

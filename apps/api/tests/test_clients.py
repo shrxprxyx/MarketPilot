@@ -330,3 +330,48 @@ def test_simultaneous_first_saves_of_a_brand_profile_all_succeed(admin_token: st
     assert codes == [200] * 8  # the others used to crash on the unique key with a 500
     saved = client.get(url, headers=_auth(admin_token)).json()
     assert saved["voice"].startswith("voice ") and saved["tone"] == f"tone {saved['voice'][6:]}"
+
+
+# ---------- banned and required terms (FR-CON-02) ----------
+
+
+def _brand_client(admin_token: str, name: str) -> str:
+    created = client.post("/api/v1/clients", json={"name": name}, headers=_auth(admin_token))
+    assert created.status_code == 201, created.text
+    return str(created.json()["id"])
+
+
+def _put_profile(admin_token: str, cid: str, **fields: object) -> object:
+    return client.put(
+        f"/api/v1/clients/{cid}/brand-profile", json=fields, headers=_auth(admin_token)
+    )
+
+
+def test_brand_profile_keeps_banned_and_required_terms_trimmed(admin_token: str) -> None:
+    cid = _brand_client(admin_token, "Terms Co")
+    r = _put_profile(
+        admin_token, cid,
+        banned_terms=["  cheap ", "world-class"], required_terms=["small batch"],
+    )
+    assert r.status_code == 200, r.text  # type: ignore[attr-defined]
+    got = client.get(f"/api/v1/clients/{cid}/brand-profile", headers=_auth(admin_token)).json()
+    assert got["banned_terms"] == ["cheap", "world-class"]
+    assert got["required_terms"] == ["small batch"]
+
+
+def test_a_profile_saved_without_terms_has_none(admin_token: str) -> None:
+    cid = _brand_client(admin_token, "No Terms Co")
+    _put_profile(admin_token, cid, voice="Warm", banned_terms=["cheap"])
+    _put_profile(admin_token, cid, voice="Warm")  # a save replaces the whole profile
+    got = client.get(f"/api/v1/clients/{cid}/brand-profile", headers=_auth(admin_token)).json()
+    assert got["banned_terms"] is None and got["required_terms"] is None
+
+
+@pytest.mark.parametrize(
+    "terms",
+    [[""], ["   "], ["x" * 101], [f"term {i}" for i in range(101)], "cheap", [1]],
+)
+def test_bad_terms_are_refused(admin_token: str, terms: object) -> None:
+    cid = _brand_client(admin_token, "Bad Terms Co")
+    for field in ("banned_terms", "required_terms"):
+        assert _put_profile(admin_token, cid, **{field: terms}).status_code == 422  # type: ignore[attr-defined]

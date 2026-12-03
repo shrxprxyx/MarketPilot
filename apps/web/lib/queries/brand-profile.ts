@@ -11,6 +11,8 @@ export type BrandProfile = {
   keywords: string[] | null;
   do_rules: string[] | null;
   dont_rules: string[] | null;
+  banned_terms: string[] | null;
+  required_terms: string[] | null;
   sample_text: string | null;
 };
 

@@ -51,6 +51,8 @@ describe("brand profile hooks", () => {
       keywords: ["a"],
       do_rules: null,
       dont_rules: null,
+      banned_terms: ["cheap"],
+      required_terms: null,
       sample_text: null,
     };
     const { result } = renderHook(() => useSaveBrandProfile("c1"), { wrapper });

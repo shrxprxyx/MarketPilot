@@ -32,6 +32,9 @@ test("client section: create, edit, brand profile, knowledge, archive and restor
   await page.getByLabel("Voice").fill("Warm");
   await page.getByLabel("Tone").fill("Playful");
   await page.getByLabel("Keywords (one per line)").fill("dogs\ntreats");
+  // Hard rules for the voice score: words to avoid, and words to work in.
+  await page.getByLabel("Banned words and phrases (one per line)").fill("cheap\nworld-class");
+  await page.getByLabel("Words and phrases to use (one per line)").fill("small batch");
   await page.getByRole("button", { name: "Save profile" }).click();
   await expect(page.getByRole("button", { name: "Save profile" })).toBeDisabled();
   await page.screenshot({ path: "test-results/shots/brand-profile.png" });
@@ -39,6 +42,10 @@ test("client section: create, edit, brand profile, knowledge, archive and restor
   await page.getByRole("tab", { name: "Brand profile" }).click();
   await expect(page.getByLabel("Voice")).toHaveValue("Warm");
   await expect(page.getByLabel("Keywords (one per line)")).toHaveValue("dogs\ntreats");
+  await expect(page.getByLabel("Banned words and phrases (one per line)")).toHaveValue(
+    "cheap\nworld-class",
+  );
+  await expect(page.getByLabel("Words and phrases to use (one per line)")).toHaveValue("small batch");
 
   // Knowledge: paste text, upload a file, both reach Ready (needs the Celery worker).
   await page.getByRole("tab", { name: "Knowledge" }).click();
