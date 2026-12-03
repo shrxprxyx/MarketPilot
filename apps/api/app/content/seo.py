@@ -66,7 +66,7 @@ def _words(text: str) -> list[str]:
     return _WORD.findall(text.replace("’", "'"))
 
 
-def _plain(text: str) -> str:
+def plain_text(text: str) -> str:
     return _MARKUP.sub(lambda m: m.group(1) or "", text)
 
 
@@ -157,7 +157,7 @@ def _links(text: str, site_host: str | None) -> tuple[float, str]:
 def _blog_checks(
     title: str, meta: str, body: str, keyword: str, site_host: str | None
 ) -> dict[str, tuple[float, str]]:
-    plain = _plain(body)
+    plain = plain_text(body)
     words = _words(plain)
     intro = " ".join(words[:INTRO_WORDS])
     title_size = len(title.strip())
@@ -199,7 +199,7 @@ def _social_checks(
             if _count(keyword, body)
             else (0.0, "The keyword is not in the post.")
         ),
-        "readability": _readability(_plain(body)),
+        "readability": _readability(plain_text(body)),
         "platform_fit": (
             (0.0, "; ".join(issues)) if issues else (1.0, "The post fits the platform's rules.")
         ),

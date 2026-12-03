@@ -4,6 +4,7 @@ downloads. Pieces are inserted directly; generating them is covered in test_cont
 
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
+from types import SimpleNamespace
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -13,8 +14,12 @@ from sqlalchemy import text
 
 import app.api.v1.content_workflow as workflow_api
 import app.db.engine as db_engine
+from app.ai import gateway
 from app.auth.jwt import create_access_token
 from app.auth.password import hash_password
+from app.content import seo_analysis
+from app.content.schemas import SeoSuggestions
+from app.content.seo import SOCIAL_WEIGHTS
 from app.db.rls import set_rls_context
 from app.main import app
 from app.models.content import ContentPiece, ContentVariation
@@ -509,3 +514,59 @@ class TestExport:
         assert _call(other_token, "GET", piece, "export").status_code == 404
         assert _call(manager, "GET", str(uuid4()), "export").status_code == 404
         assert _call(manager, "GET", piece, "export?format=pdf").status_code == 422
+
+
+class TestSeoAnalysis:
+    """FR-CON-03: the score is saved with the piece; the model's proposals are optional."""
+
+    @staticmethod
+    def _model(monkeypatch: pytest.MonkeyPatch, reply: Any) -> list[int]:
+        calls: list[int] = []
+
+        async def complete(*_: Any, **__: Any) -> Any:
+            calls.append(1)
+            if isinstance(reply, Exception):
+                raise reply
+            return SimpleNamespace(parsed=reply)
+
+        monkeypatch.setattr(seo_analysis.gateway, "complete", complete)
+        return calls
+
+    def test_the_score_and_the_proposals_are_saved_with_the_piece(
+        self, admin_token: str, tenant_id: UUID, client_id: str, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        self._model(monkeypatch, SeoSuggestions(titles=["A better title"], meta_descriptions=[]))
+        piece = _make(tenant_id, client_id, None, kind="blog")
+        r = _post(admin_token, piece, "seo-analysis")
+        body = r.json()
+        assert r.status_code == 200 and body["titles"] == ["A better title"]
+        assert body["note"] is None and 0 <= body["score"] <= 100
+        assert all(c["reason"] for c in body["checks"])
+        saved = client.get(f"/api/v1/content/{piece}", headers=_auth(admin_token)).json()
+        assert saved["seo_score"] == body["score"]
+        assert saved["variations"][0]["meta"]["seo"]["score"] == body["score"]
+        assert [a for a, _ in _audit(tenant_id, piece)] == ["content.seo_analysed"]
+
+    def test_without_a_model_the_score_is_still_given_with_the_reason(
+        self, admin_token: str, tenant_id: UUID, client_id: str, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        self._model(monkeypatch, gateway.NoRouteError("none"))
+        piece = _make(tenant_id, client_id, None, kind="blog")
+        body = _post(admin_token, piece, "seo-analysis").json()
+        assert body["titles"] == [] and "analysis task" in body["note"]
+        assert body["score"] >= 0 and body["checks"]
+
+    def test_a_social_post_is_scored_without_asking_a_model(
+        self, admin_token: str, tenant_id: UUID, client_id: str, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        calls = self._model(monkeypatch, SeoSuggestions())
+        piece = _make(tenant_id, client_id, None)
+        r = _post(admin_token, piece, "seo-analysis")
+        assert r.status_code == 200 and calls == []
+        assert {c["name"] for c in r.json()["checks"]} == set(SOCIAL_WEIGHTS)
+
+    def test_another_tenant_cannot_analyse_it(
+        self, other_token: str, admin_token: str, tenant_id: UUID, client_id: str
+    ) -> None:
+        piece = _make(tenant_id, client_id, None, kind="blog")
+        assert _post(other_token, piece, "seo-analysis").status_code == 404

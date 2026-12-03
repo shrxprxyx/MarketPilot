@@ -31,3 +31,10 @@ class VoiceJudgement(BaseModel):
     score: int = Field(ge=0, le=100)
     strengths: list[str] = Field(default=[], max_length=5)
     issues: list[str] = Field(default=[], max_length=8)
+
+
+class SeoSuggestions(BaseModel):
+    """The `analysis` task's proposals for a blog post's title and meta description (FR-CON-03)."""
+
+    titles: list[str] = Field(default=[], max_length=3)
+    meta_descriptions: list[str] = Field(default=[], max_length=3)

@@ -4,19 +4,23 @@ checked here on the server (§2.2). See app.content.workflow for the rules."""
 
 import logging
 from typing import Annotated, Any
+from urllib.parse import urlparse
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, Field
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.v1.content import ContentDetailOut, detail_out
 from app.auth.dependencies import CurrentUser, get_current_user, require_role
-from app.content import workflow
+from app.content import seo_analysis, workflow
 from app.core.audit import log_audit
 from app.core.errors import ProblemException
 from app.core.request import client_ip
+from app.db.rls import set_rls_context
 from app.db.session import get_db
+from app.models.client import Client
 from app.models.content import ContentPiece
 from app.rag.queue import enqueue_ingest
 
@@ -32,6 +36,31 @@ class ContentPatch(BaseModel):
     title: str | None = Field(default=None, min_length=1, max_length=300)
     body: str | None = Field(default=None, min_length=1)  # the selected variation's text
     target_keyword: str | None = Field(default=None, min_length=1, max_length=120)
+
+
+class SeoCheckOut(BaseModel):
+    name: str
+    weight: int
+    earned: int
+    reason: str
+
+
+class LinkSuggestionOut(BaseModel):
+    url: str
+    title: str
+    reason: str
+
+
+class SeoAnalysisOut(BaseModel):
+    """The SEO score with the reasons behind it, and what to change (FR-CON-03). `note` says why
+    the title and meta description proposals are missing, when they are."""
+
+    score: int
+    checks: list[SeoCheckOut]
+    titles: list[str]
+    meta_descriptions: list[str]
+    internal_links: list[LinkSuggestionOut]
+    note: str | None
 
 
 class PublishIn(BaseModel):
@@ -140,3 +169,74 @@ async def publish_content(
     return await _finish(
         db, request, current, piece, "published", before, None, url=piece.published_url
     )
+
+
+@router.post("/content/{content_id}/seo-analysis", response_model=SeoAnalysisOut)
+async def analyse_content_seo(
+    content_id: UUID, request: Request, current: USER, db: DB
+) -> SeoAnalysisOut:
+    """Score the selected text and suggest titles, meta descriptions and internal links. The
+    score and the report are saved with the piece. Every role can run it; it does not change the
+    text or the status."""
+    piece = await db.scalar(
+        select(ContentPiece).where(
+            ContentPiece.id == content_id, ContentPiece.tenant_id == current.tenant_id
+        )
+    )
+    if not piece:
+        raise ProblemException(404, "Not Found", "Content not found.")
+    user_id = current.user.id  # read now: the commit below expires the loaded user
+    client = await db.get(Client, piece.client_id)
+    website = client.website_url if client else None
+    host = urlparse(website).hostname if website else None
+    variation = await workflow.selected_variation(db, piece)
+
+    titles: list[str] = []
+    metas: list[str] = []
+    links: list[seo_analysis.LinkSuggestion] = []
+    note: str | None = None
+    if piece.type == "blog":
+        links = seo_analysis.suggest_links(
+            await seo_analysis.crawled_pages(db, piece.client_id),
+            keyword=piece.target_keyword, title=piece.title, body=variation.body,
+            own_url=piece.published_url,
+        )
+        proposals, note = await seo_analysis.suggest_copy(
+            db,
+            tenant_id=current.tenant_id, user_id=user_id, client_id=piece.client_id,
+            keyword=piece.target_keyword, title=piece.title,
+            meta_description=str(variation.meta.get("meta_description") or ""),
+            body=variation.body, report=seo_analysis.score_piece(piece, variation, host),
+        )
+        if proposals:
+            titles, metas = proposals.titles, proposals.meta_descriptions
+        # Keep the usage of the call. The text is read again below under a lock, in case someone
+        # edited it while the model was thinking.
+        await db.commit()
+        await set_rls_context(db, tenant_id=current.tenant_id)  # the commit ended the transaction
+
+    piece = await workflow.load_piece(db, current, content_id)
+    variation = await workflow.selected_variation(db, piece)
+    report = seo_analysis.score_piece(piece, variation, host)
+    out = SeoAnalysisOut(
+        score=report.score,
+        checks=[SeoCheckOut(**c) for c in report.as_dict()["checks"]],
+        titles=titles,
+        meta_descriptions=metas,
+        internal_links=[LinkSuggestionOut(**vars(link)) for link in links],
+        note=note,
+    )
+    piece.seo_score = report.score
+    variation.meta = {**variation.meta, "seo": out.model_dump()}
+    log_audit(
+        db,
+        tenant_id=current.tenant_id,
+        actor_id=user_id,
+        action="content.seo_analysed",
+        entity="content",
+        entity_id=piece.id,
+        meta={"client_id": str(piece.client_id), "title": piece.title, "score": report.score},
+        ip=client_ip(request),
+    )
+    await db.commit()
+    return out
