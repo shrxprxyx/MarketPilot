@@ -10,11 +10,54 @@ export const STUB_PLAN = {
   risks: [{ risk: "Supply delays", mitigation: "Buffer stock." }],
 };
 
+export const STUB_TASKS = {
+  tasks: [
+    {
+      title: "Write the launch email",
+      description: "Draft and schedule it.",
+      priority: "p2",
+      effort_hours: 3,
+      suggested_role: "member",
+      due_in_days: 5,
+      depends_on: [],
+    },
+  ],
+};
+
+// The channel is one the plan names ("Email"), as the API requires.
+export const STUB_CALENDAR = {
+  items: [
+    {
+      day: 3,
+      channel: "email",
+      format: "newsletter",
+      topic: "Launch week",
+      target_keyword: "coffee",
+      call_to_action: "Subscribe",
+      funnel_stage: "awareness",
+    },
+  ],
+};
+
 export const STUB_USAGE = { prompt_tokens: 321, completion_tokens: 123 };
+
+// A strategy is written in three model calls: the plan, then its tasks, then its calendar.
+export const STAGES = 3;
+
+type Chat = { messages: { role: string; content: string }[] };
+
+/** The answer for whichever stage the prompt asks for. */
+function answerFor(chat: Chat): unknown {
+  const prompt = chat.messages.map((m) => m.content).join(" ");
+  if (prompt.includes("Write 8 to 20 concrete tasks")) return STUB_TASKS;
+  if (prompt.includes("Write a content calendar")) return STUB_CALENDAR;
+  return STUB_PLAN;
+}
 
 /**
  * A tiny OpenAI-compatible server so strategy generation runs through the real gateway
- * and provider adapter without a real key. `requests` collects every chat request body.
+ * and provider adapter without a real key. `requests` collects every chat request body, and
+ * a generation makes STAGES of them.
  */
 export async function startStubLlm(): Promise<{
   baseUrl: string;
@@ -28,10 +71,11 @@ export async function startStubLlm(): Promise<{
     req.on("end", () => {
       res.setHeader("content-type", "application/json");
       if (req.method === "POST" && req.url === "/v1/chat/completions") {
-        requests.push(JSON.parse(raw));
+        const chat: Chat = JSON.parse(raw);
+        requests.push(chat);
         res.end(
           JSON.stringify({
-            choices: [{ message: { content: JSON.stringify(STUB_PLAN) } }],
+            choices: [{ message: { content: JSON.stringify(answerFor(chat)) } }],
             usage: STUB_USAGE,
           }),
         );

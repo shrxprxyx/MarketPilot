@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { registerAgency } from "./helpers";
-import { startStubLlm, STUB_PLAN } from "./stub-llm";
+import { startStubLlm, STUB_PLAN, STUB_TASKS } from "./stub-llm";
 
 test("strategy runs on the tenant's own model with sources and cost", async ({ page }) => {
   const stub = await startStubLlm();
@@ -37,6 +37,8 @@ test("strategy runs on the tenant's own model with sources and cost", async ({ p
     await panel.getByRole("button", { name: "Generate strategy" }).click();
     await expect(panel.getByText(STUB_PLAN.summary)).toBeVisible();
     await expect(panel.getByText("No knowledge documents were used")).toBeVisible();
+    // The second stage's tasks come with the version.
+    await expect(panel.getByText(STUB_TASKS.tasks[0].title)).toBeVisible();
 
     // Add knowledge and wait for the worker to index it.
     await page.getByRole("tab", { name: "Knowledge" }).click();
@@ -59,16 +61,19 @@ test("strategy runs on the tenant's own model with sources and cost", async ({ p
     await expect(sources.getByText("Roasting notes")).toBeVisible();
     await expect(sources.getByText(/ships fresh beans/)).toBeVisible();
     await expect(panel.getByText("stub-model", { exact: true })).toBeVisible();
-    await expect(panel.getByText(/321 in/)).toBeVisible();
-    await expect(panel.getByText(/123 out/)).toBeVisible();
+    // The stored tokens are the whole run: three calls of 321 in and 123 out each.
+    await expect(panel.getByText(/963 in/)).toBeVisible();
+    await expect(panel.getByText(/369 out/)).toBeVisible();
     await expect(panel.getByText("Cost unknown", { exact: true })).toBeVisible(); // unpriced, not $0
     // The pre-flight estimate line is also shown, and says the same for an unpriced model.
     await expect(panel.getByText(/^Cost unknown for this model · about [\d,]+ tokens in$/)).toBeVisible();
     await page.screenshot({ path: "test-results/shots/strategy.png", fullPage: true });
 
     // The model really received the brand's knowledge and the client facts in its prompt.
-    const last = stub.requests.at(-1)!;
-    const prompt = last.messages.map((m) => m.content).join("\n");
+    const planRequests = stub.requests.filter((r) =>
+      r.messages.some((m) => m.content.includes("Write the strategy as JSON")),
+    );
+    const prompt = planRequests.at(-1)!.messages.map((m) => m.content).join("\n");
     expect(prompt).toContain("Specialty coffee");
     expect(prompt).toContain("ships fresh beans within two days");
     expect(prompt).toContain(month);

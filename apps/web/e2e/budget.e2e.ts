@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { registerAgency, sql } from "./helpers";
-import { startStubLlm, STUB_PLAN } from "./stub-llm";
+import { STAGES, startStubLlm, STUB_PLAN } from "./stub-llm";
 
 test("budget: warning, hard stop, server-side enforcement and recovery", async ({ page }) => {
   test.setTimeout(180_000); // many page loads; the dev server compiles each route on first visit
@@ -76,7 +76,7 @@ test("budget: warning, hard stop, server-side enforcement and recovery", async (
     await expect(panel.getByText(/Cost unknown for this model · about [\d,]+ tokens in/)).toBeVisible();
     await generate.click();
     await expect(panel.getByText(STUB_PLAN.summary)).toBeVisible();
-    expect(stub.requests).toHaveLength(1);
+    expect(stub.requests).toHaveLength(STAGES);
 
     // 3. 85% used (spend 0.17 of 0.20) with a hard stop: an in-words warning, still allowed.
     await setBudget("0.20", true);
@@ -92,7 +92,7 @@ test("budget: warning, hard stop, server-side enforcement and recovery", async (
     const rowsBefore = sql(`SELECT count(*) FROM usage_logs WHERE tenant_id = '${tenantId}'`);
     await generate.click();
     await expect(panel.getByRole("alert")).toContainText("Monthly AI budget reached");
-    expect(stub.requests).toHaveLength(1);
+    expect(stub.requests).toHaveLength(STAGES);
     expect(sql(`SELECT count(*) FROM usage_logs WHERE tenant_id = '${tenantId}'`)).toBe(rowsBefore);
 
     // 5. Raising the budget restores the budget check, but a hard stop cannot be enforced for
@@ -104,7 +104,7 @@ test("budget: warning, hard stop, server-side enforcement and recovery", async (
     await expect(panel.getByText("3% used")).toBeVisible();
     await generate.click();
     await expect(panel.getByRole("alert")).toContainText("no known price");
-    expect(stub.requests).toHaveLength(1);
+    expect(stub.requests).toHaveLength(STAGES);
     expect(sql(`SELECT count(*) FROM usage_logs WHERE tenant_id = '${tenantId}'`)).toBe(rowsBefore);
 
     // Once the model has a price the same request goes through and its cost is recorded.
@@ -114,7 +114,7 @@ test("budget: warning, hard stop, server-side enforcement and recovery", async (
     );
     await generate.click();
     await expect(panel.getByRole("button", { name: /v2$/ })).toBeVisible();
-    expect(stub.requests).toHaveLength(2);
+    expect(stub.requests).toHaveLength(2 * STAGES);
 
     await page.goto("/settings/ai");
     await page.getByLabel("Monthly budget (USD)").fill("");
