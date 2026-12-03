@@ -53,12 +53,12 @@ def _claims(plan: StrategyPlan) -> list[str]:
     return texts
 
 
-def ungrounded_figures(plan: StrategyPlan, input_text: str) -> list[str]:
-    """Figures quoted in the plan's claims that do not occur in `input_text`, in first-seen
-    order and without duplicates (e.g. ["47%", "$12,000"])."""
+def ungrounded_in_texts(texts: list[str], input_text: str) -> list[str]:
+    """Figures quoted in `texts` that do not occur in `input_text`, in first-seen order and
+    without duplicates (e.g. ["47%", "$12,000"])."""
     allowed = _numbers(input_text)
     flagged: list[str] = []
-    for text in _claims(plan):
+    for text in texts:
         for m in _NUMBER.finditer(text):
             currency, digits, percent = m.group(1), m.group(2), m.group(3)
             value = _value(digits)
@@ -70,6 +70,20 @@ def ungrounded_figures(plan: StrategyPlan, input_text: str) -> list[str]:
             if shown not in flagged:
                 flagged.append(shown)
     return flagged
+
+
+def ungrounded_figures(plan: StrategyPlan, input_text: str) -> list[str]:
+    """Figures quoted in the plan's claims that do not occur in `input_text`."""
+    return ungrounded_in_texts(_claims(plan), input_text)
+
+
+def warnings_for_text(text: str, input_text: str) -> list[str]:
+    """The same check for a written draft, whose whole text is a claim about the client."""
+    return [
+        f"The figure {fig} does not appear in the client details or knowledge sources. "
+        "Check it before publishing this."
+        for fig in ungrounded_in_texts([text], input_text)
+    ]
 
 
 def warnings_for(plan: StrategyPlan, input_text: str) -> list[str]:

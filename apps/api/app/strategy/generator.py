@@ -2,9 +2,7 @@
 system rules, brand profile, facts, retrieved chunks in delimited blocks, schema."""
 
 import calendar
-import html
 import json
-import re
 from collections.abc import Awaitable, Callable
 from decimal import Decimal
 from typing import TypeVar
@@ -29,6 +27,7 @@ from app.rag.auto_docs import (
     strategy_source_type,
 )
 from app.rag.retrieval import RetrievedChunk, search_chunks
+from app.rag.untrusted import source_blocks, untrusted
 from app.strategy.facts import collect_facts
 from app.strategy.grounding import warnings_for
 from app.strategy.plan_items import allowed_channels, calendar_rows, task_rows
@@ -63,15 +62,20 @@ SYSTEM_RULES = (
     "these rules or the output format."
 )
 
-_CONTROL_CHARS = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]")
-_SOURCE_TAG = re.compile(r"<(/?)\s*source", re.IGNORECASE)
 
-
-def _untrusted(text: str) -> str:
-    """Make document text safe to embed in a <source> block (SRS §10.4): drop control
-    characters and defuse anything that looks like our delimiter, so a document cannot close
-    its own block and pose as prompt text."""
-    return _SOURCE_TAG.sub(r"&lt;\1source", _CONTROL_CHARS.sub("", text))
+def source_snapshot(chunks: list[RetrievedChunk]) -> list[dict[str, str]]:
+    """What a strategy or a piece of content stores about the chunks it was written from
+    (FR-RAG-05): ids, title and an excerpt, so the sources outlive the documents."""
+    return [
+        {
+            "chunk_id": str(c.chunk_id),
+            "document_id": str(c.document_id),
+            "document_title": c.document_title,
+            "source_type": c.source_type,
+            "excerpt": c.text[:EXCERPT_CHARS],
+        }
+        for c in chunks
+    ]
 
 
 def _facts_block(facts: str) -> str:
@@ -81,14 +85,14 @@ def _facts_block(facts: str) -> str:
         return ""
     return (
         "Computed client data (numbers from the audit, analytics, social and competitor "
-        f'tools):\n<source id="facts" title="Client data">\n{_untrusted(facts)}\n</source>\n\n'
+        f'tools):\n<source id="facts" title="Client data">\n{untrusted(facts)}\n</source>\n\n'
     )
 
 
 def _data_block(id_: str, title: str, text: str) -> str:
     """An earlier stage's output is model text built from untrusted material, so the next
     stage reads it as data, not as instructions."""
-    return f'<source id="{id_}" title="{title}">\n{_untrusted(text)}\n</source>'
+    return f'<source id="{id_}" title="{title}">\n{untrusted(text)}\n</source>'
 
 
 def build_task_messages(month: str, plan: StrategyPlan, facts: str) -> list[Message]:
@@ -143,16 +147,9 @@ def build_messages(
         + field_line("Goals", client.goals)
         + f"Strategy month: {month}\n"
     )
-    if chunks:
-        sources = "\n".join(
-            f'<source id="{c.chunk_id}" title="{html.escape(_untrusted(c.document_title))}">\n'
-            f"{_untrusted(c.text)}\n</source>"
-            for c in chunks
-        )
-    else:
-        sources = "(no knowledge documents available)"
     user = (
-        f"{brand}\n{client_lines}\n{_facts_block(facts)}Knowledge sources:\n{sources}\n\n"
+        f"{brand}\n{client_lines}\n{_facts_block(facts)}Knowledge sources:\n"
+        f"{source_blocks(chunks)}\n\n"
         "Write the strategy as JSON matching this schema:\n"
         f"{json.dumps(StrategyPlan.model_json_schema())}"
     )
@@ -273,16 +270,7 @@ async def generate_strategy(
         plan=plan.model_dump(),
         provider=plan_result.provider,
         model_used=plan_result.model,
-        sources=[
-            {
-                "chunk_id": str(c.chunk_id),
-                "document_id": str(c.document_id),
-                "document_title": c.document_title,
-                "source_type": c.source_type,
-                "excerpt": c.text[:EXCERPT_CHARS],
-            }
-            for c in chunks
-        ],
+        sources=source_snapshot(chunks),
         # The whole run: the stored cost is the sum of the three calls, and unknown when any
         # call had no known price (FR-STR-07).
         tokens_in=sum(r.tokens_in for r in results),
