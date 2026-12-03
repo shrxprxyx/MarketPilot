@@ -46,11 +46,13 @@ let preview: { data?: string; isLoading: boolean; isError: boolean };
 const update = vi.fn();
 const act = vi.fn();
 const previewEnabled = vi.fn();
+const analyse = vi.fn();
 vi.mock("@/lib/queries/content", async (orig) => ({
   ...(await orig<typeof import("@/lib/queries/content")>()),
   useContent: () => query,
   useUpdateContent: () => ({ mutateAsync: (...a: unknown[]) => update(...a), isPending: false }),
   useContentAction: () => ({ mutateAsync: (...a: unknown[]) => act(...a), isPending: false }),
+  useSeoAnalysis: () => ({ mutate: (...a: unknown[]) => analyse(...a), isPending: false }),
   useContentPreview: (_id: string, enabled: boolean) => {
     previewEnabled(enabled);
     return preview;
@@ -76,7 +78,84 @@ beforeEach(() => {
   as("manager");
   query = { data: piece(), isLoading: false, isError: false };
   preview = { data: "<!doctype html><p>Rendered</p>", isLoading: false, isError: false };
-  [update, act, previewEnabled, download, toastSuccess, toastError, onBack].forEach((m) => m.mockReset());
+  [update, act, analyse, previewEnabled, download, toastSuccess, toastError, onBack].forEach((m) => m.mockReset());
+});
+
+const meta = {
+  seo: {
+    score: 81,
+    checks: [
+      { name: "keyword_in_title", weight: 15, earned: 15, reason: "The keyword is in the title." },
+      { name: "length", weight: 15, earned: 6, reason: "320 words (aim for 800 or more)." },
+    ],
+  },
+  voice: {
+    score: 70,
+    rules: {
+      banned_found: [{ term: "cheap", context: "a cheap cup" }],
+      required_found: [],
+      required_missing: ["small batch"],
+    },
+    judge: { score: 80, strengths: ["Warm and direct."], issues: ["One stiff sentence."] },
+    note: null,
+  },
+};
+const scored = (over = {}) =>
+  piece({
+    seo_score: 81,
+    voice_score: 70,
+    variations: [{ id: "v1", label: "A", body: "Text", meta, is_selected: true, result_notes: null }],
+    ...over,
+  });
+
+describe("the scores", () => {
+  it("shows each score with the reasons behind it", () => {
+    query = { data: scored(), isLoading: false, isError: false };
+    view();
+    const panel = screen.getByRole("region", { name: "Scores" });
+    expect(panel).toHaveTextContent("SEO score81 / 100");
+    expect(panel).toHaveTextContent("Voice score70 / 100");
+    expect(within(panel).getByText("320 words (aim for 800 or more).")).toBeInTheDocument();
+    expect(within(panel).getByText("6 / 15")).toBeInTheDocument();
+    expect(within(panel).getByText(/Banned term "cheap" is used: …a cheap cup…/)).toBeInTheDocument();
+    expect(within(panel).getByText('Required term "small batch" is missing.')).toBeInTheDocument();
+    expect(within(panel).getByText("To fix: One stiff sentence.")).toBeInTheDocument();
+  });
+
+  it("never shows a number alone: without a saved breakdown it says so and how to get one", () => {
+    query = {
+      data: piece({ seo_score: 55, voice_score: 60 }),
+      isLoading: false,
+      isError: false,
+    };
+    view();
+    const panel = screen.getByRole("region", { name: "Scores" });
+    expect(within(panel).getByText(/No breakdown was saved for this score\. Check SEO/)).toBeInTheDocument();
+    expect(within(panel).getByText(/Edit the text to score it again/)).toBeInTheDocument();
+  });
+
+  it("says when a piece has not been scored, and why the voice could not be", () => {
+    query = {
+      data: piece({
+        variations: [
+          { id: "v1", label: "A", body: "Text", meta: { voice: { note: "This client has no brand profile to score against." } }, is_selected: true, result_notes: null },
+        ],
+      }),
+      isLoading: false,
+      isError: false,
+    };
+    view();
+    const panel = screen.getByRole("region", { name: "Scores" });
+    expect(within(panel).getAllByText("Not scored")).toHaveLength(2);
+    expect(within(panel).getByText("This client has no brand profile to score against.")).toBeInTheDocument();
+    expect(within(panel).getByText(/has not been checked yet/)).toBeInTheDocument();
+  });
+
+  it("checks the SEO again on request", async () => {
+    view();
+    await userEvent.click(screen.getByRole("button", { name: "Check SEO" }));
+    expect(analyse).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe("the piece", () => {
@@ -88,17 +167,15 @@ describe("the piece", () => {
     expect(screen.getByText(/gpt-4o-mini · 2,000 in \/ 1,000 out · \$0\.0009/)).toBeInTheDocument();
   });
 
-  it("names a social post by its platform, says when the cost is unknown, and shows scores it has", () => {
+  it("names a social post by its platform and says when the cost is unknown", () => {
     query = {
-      data: piece({ type: "social", platform: "x", cost_usd: null, seo_score: 81, voice_score: 70 }),
+      data: piece({ type: "social", platform: "x", cost_usd: null }),
       isLoading: false,
       isError: false,
     };
     view();
     expect(screen.getByText("X post")).toBeInTheDocument();
     expect(screen.getByText(/Cost unknown/)).toBeInTheDocument();
-    expect(screen.getByText("SEO 81")).toBeInTheDocument();
-    expect(screen.getByText("Voice 70")).toBeInTheDocument();
   });
 
   it("fills the form from the selected variation", () => {

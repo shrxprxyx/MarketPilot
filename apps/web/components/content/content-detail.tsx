@@ -18,6 +18,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
+import { ScorePanel } from "@/components/content/score-panel";
 import { downloadContent } from "@/lib/api/content-export";
 import { ApiError } from "@/lib/api/problem";
 import { useSession } from "@/lib/auth/session-store";
@@ -386,8 +387,6 @@ export function ContentDetailView({ contentId, onBack }: { contentId: string; on
             {piece.tokens_out.toLocaleString("en-US")} out ·{" "}
             {piece.cost_usd === null ? "Cost unknown" : formatCost(piece.cost_usd)}
           </span>
-          {piece.seo_score !== null && <span>SEO {piece.seo_score}</span>}
-          {piece.voice_score !== null && <span>Voice {piece.voice_score}</span>}
         </div>
       </header>
 
@@ -405,6 +404,8 @@ export function ContentDetailView({ contentId, onBack }: { contentId: string; on
           </ul>
         </section>
       )}
+
+      <ScorePanel piece={piece} />
 
       <Editor key={formKey} piece={piece} canEdit={canEdit} />
 

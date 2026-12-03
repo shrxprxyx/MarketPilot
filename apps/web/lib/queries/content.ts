@@ -205,3 +205,29 @@ export function useContentPreview(contentId: string, enabled: boolean) {
     enabled,
   });
 }
+
+export type SeoCheck = { name: string; weight: number; earned: number; reason: string };
+export type LinkSuggestion = { url: string; title: string; reason: string };
+export type SeoAnalysis = {
+  score: number;
+  checks: SeoCheck[];
+  titles: string[];
+  meta_descriptions: string[];
+  internal_links: LinkSuggestion[];
+  note: string | null; // why the title and meta description proposals are missing, if they are
+};
+
+/**
+ * Scores the text again and asks for suggestions. The API saves the report with the piece, so the
+ * screen reads it from the piece after this: refresh the piece, not a copy of the answer.
+ */
+export function useSeoAnalysis(contentId: string, clientId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () => apiFetch<SeoAnalysis>(`/content/${contentId}/seo-analysis`, { method: "POST" }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["content-detail", contentId] });
+      qc.invalidateQueries({ queryKey: ["content", clientId] });
+    },
+  });
+}
