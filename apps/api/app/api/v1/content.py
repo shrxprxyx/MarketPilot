@@ -10,15 +10,17 @@ from decimal import Decimal
 from typing import Annotated, Any, Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Query, Request
+from fastapi import APIRouter, Depends, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy import select, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ai.gateway import BudgetExceededError, NoRouteError, UnpricedModelError, preflight
 from app.auth.dependencies import CurrentUser, get_current_user
+from app.content.export import file_name, render_html, render_markdown
 from app.content.queue import enqueue_content
 from app.content.runner import CONTENT_JOB, NO_ROUTE_HINT, kind_for_channel
+from app.content.workflow import selected_variation
 from app.core.audit import log_audit
 from app.core.errors import ProblemException
 from app.core.pagination import decode_cursor, encode_cursor
@@ -317,3 +319,46 @@ async def get_content(
     if not piece:
         raise ProblemException(404, "Not Found", "Content not found.")
     return await detail_out(db, piece)
+
+
+@router.get("/content/{content_id}/export")
+async def export_content(
+    content_id: UUID,
+    current: Annotated[CurrentUser, READER],
+    db: DB,
+    fmt: Annotated[Literal["md", "html"], Query(alias="format")] = "md",
+) -> Response:
+    """The selected variation as a download: Markdown with a front matter block, or an HTML page
+    made safe by an allow-list (FR-CON-07). Any role that can see the piece can export it."""
+    piece = await db.scalar(
+        select(ContentPiece).where(
+            ContentPiece.id == content_id, ContentPiece.tenant_id == current.tenant_id
+        )
+    )
+    if not piece:
+        raise ProblemException(404, "Not Found", "Content not found.")
+    variation = await selected_variation(db, piece)
+    description = str(variation.meta.get("meta_description") or "")
+    if fmt == "md":
+        content = render_markdown(
+            title=piece.title, body=variation.body, description=description,
+            keyword=piece.target_keyword, platform=piece.platform,
+        )
+        media_type = "text/markdown; charset=utf-8"
+    else:
+        content = render_html(
+            title=piece.title, body=variation.body, description=description,
+            heading=piece.type == "blog", breaks=piece.type == "social",
+        )
+        media_type = "text/html; charset=utf-8"
+    return Response(
+        content,
+        media_type=media_type,
+        headers={
+            # A download, never a page of the API's own origin; and if a browser were to show
+            # it anyway, it may run nothing and load nothing.
+            "Content-Disposition": f'attachment; filename="{file_name(piece.title, fmt)}"',
+            "X-Content-Type-Options": "nosniff",
+            "Content-Security-Policy": "default-src 'none'; sandbox",
+        },
+    )

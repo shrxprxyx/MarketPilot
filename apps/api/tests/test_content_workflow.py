@@ -1,6 +1,6 @@
-"""Editing and reviewing content (FR-CON-05, FR-RAG-02): who may do what, the order of the
-workflow, approval in the knowledge index, and the audit trail. Pieces are inserted directly;
-generating them is covered in test_content.py."""
+"""Editing and reviewing content (FR-CON-05, FR-RAG-02) and exporting it (FR-CON-07): who may do
+what, the order of the workflow, approval in the knowledge index, the audit trail, and the
+downloads. Pieces are inserted directly; generating them is covered in test_content.py."""
 
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
@@ -118,22 +118,31 @@ def indexing(monkeypatch: pytest.MonkeyPatch) -> list[UUID]:
 
 
 def _make(
-    tenant_id: UUID, client_id: str, author_id: UUID | None, status: str = "draft"
+    tenant_id: UUID,
+    client_id: str,
+    author_id: UUID | None,
+    status: str = "draft",
+    *,
+    kind: str = "social",
+    body: str = BODY,
+    meta: dict[str, Any] | None = None,
 ) -> str:
     async def _go() -> str:
         async with db_engine.AsyncSessionLocal() as s:
             await set_rls_context(s, tenant_id=tenant_id)
             piece = ContentPiece(
-                tenant_id=tenant_id, client_id=UUID(client_id), type="social", platform="x",
-                title="Launch post", status=status, target_keyword="coffee", sources=[],
+                tenant_id=tenant_id, client_id=UUID(client_id), type=kind,
+                platform="x" if kind == "social" else None,
+                title="Launch post" if kind == "social" else "Cold brew at home",
+                status=status, target_keyword="coffee", sources=[],
                 provider="openai", model_used="gpt-4o-mini", tokens_in=1, tokens_out=1,
                 created_by=author_id,
             )
             s.add(piece)
             await s.flush()
             s.add(ContentVariation(
-                tenant_id=tenant_id, content_piece_id=piece.id, label="A", body=BODY,
-                is_selected=True,
+                tenant_id=tenant_id, content_piece_id=piece.id, label="A", body=body,
+                meta=meta or {}, is_selected=True,
             ))
             await s.commit()
             return str(piece.id)
@@ -410,3 +419,93 @@ class TestTheIndex:
         [doc] = _docs(tenant_id, piece)
         r = client.delete(f"/api/v1/documents/{doc.id}", headers=_auth(admin_token))
         assert r.status_code == 409 and "approved content" in r.json()["detail"]
+
+
+
+class TestExport:
+    def test_markdown_downloads_with_a_front_matter_block(
+        self, peer: str, tenant_id: UUID, client_id: str
+    ) -> None:
+        piece = _make(
+            tenant_id, client_id, None, kind="blog", body="## Intro\n\nSteep it slowly.",
+            meta={"meta_description": "How to make cold brew."},
+        )
+        r = _call(peer, "GET", piece, "export")  # a member can export
+        assert r.status_code == 200
+        assert r.headers["content-type"].startswith("text/markdown")
+        assert r.headers["content-disposition"] == 'attachment; filename="cold-brew-at-home.md"'
+        assert r.text == (
+            '---\ntitle: "Cold brew at home"\ndescription: "How to make cold brew."\n'
+            'keyword: "coffee"\n---\n\n## Intro\n\nSteep it slowly.\n'
+        )
+
+    def test_a_social_post_exports_with_its_platform_and_no_heading(
+        self, manager: str, tenant_id: UUID, client_id: str
+    ) -> None:
+        piece = _make(tenant_id, client_id, None, body="Fresh beans\ntoday #coffee")
+        md = _call(manager, "GET", piece, "export?format=md")
+        assert 'platform: "x"' in md.text and "description" not in md.text
+        html = _call(manager, "GET", piece, "export?format=html")
+        assert "<h1>" not in html.text and "<br" in html.text and "#coffee" in html.text
+
+    def test_a_blog_exports_as_a_complete_page_with_its_title(
+        self, manager: str, tenant_id: UUID, client_id: str
+    ) -> None:
+        piece = _make(tenant_id, client_id, None, kind="blog", body="Hello **world**")
+        r = _call(manager, "GET", piece, "export?format=html")
+        assert r.status_code == 200 and r.headers["content-type"].startswith("text/html")
+        assert r.headers["content-disposition"] == 'attachment; filename="cold-brew-at-home.html"'
+        assert r.text.startswith("<!doctype html>") and "<h1>Cold brew at home</h1>" in r.text
+        assert "<strong>world</strong>" in r.text
+
+    def test_the_download_can_never_run_script_in_the_apis_own_page(
+        self, manager: str, tenant_id: UUID, client_id: str
+    ) -> None:
+        piece = _make(tenant_id, client_id, None)
+        for fmt in ("md", "html"):
+            r = _call(manager, "GET", piece, f"export?format={fmt}")
+            assert r.headers["x-content-type-options"] == "nosniff"
+            assert r.headers["content-security-policy"] == "default-src 'none'; sandbox"
+            assert r.headers["content-disposition"].startswith("attachment;")
+
+    def test_hostile_text_stored_in_a_piece_comes_out_of_the_html_export_clean(
+        self, manager: str, tenant_id: UUID, client_id: str
+    ) -> None:
+        hostile = (
+            "Intro <script>alert(1)</script><img src=x onerror=alert(1)> "
+            "[go](javascript:alert(2)) <a href='javascript:alert(3)' onclick='x()'>link</a>"
+        )
+        piece = _make(
+            tenant_id, client_id, None, kind="blog", body=hostile,
+            meta={"meta_description": '"><script>alert(4)</script>'},
+        )
+        out = _call(manager, "GET", piece, "export?format=html").text.lower()
+        # The script, the handlers and the javascript: link are gone, with what they carried.
+        for bad in ("<script", "onerror", "onclick", 'href="javascript', "alert(1)", "alert(3)"):
+            assert bad not in out, bad
+        # A Markdown link to javascript: is not a link at all: it stays as inert text.
+        assert "<a href=\"javascript" not in out and "[go](javascript:alert(2))" in out
+        assert "intro" in out
+
+    def test_a_piece_of_any_status_can_be_exported(
+        self, manager: str, tenant_id: UUID, client_id: str
+    ) -> None:
+        for status in ("draft", "review", "approved", "published"):
+            piece = _make(tenant_id, client_id, None, status)
+            assert _call(manager, "GET", piece, "export").status_code == 200
+
+    def test_the_selected_variation_is_the_one_exported(
+        self, manager: str, tenant_id: UUID, client_id: str
+    ) -> None:
+        piece = _make(tenant_id, client_id, None, body="The first text")
+        edited = _patch(manager, piece, body="The edited text")
+        assert edited.status_code == 200
+        assert "The edited text" in _call(manager, "GET", piece, "export").text
+
+    def test_other_tenants_unknown_pieces_and_unknown_formats_are_refused(
+        self, other_token: str, manager: str, tenant_id: UUID, client_id: str
+    ) -> None:
+        piece = _make(tenant_id, client_id, None)
+        assert _call(other_token, "GET", piece, "export").status_code == 404
+        assert _call(manager, "GET", str(uuid4()), "export").status_code == 404
+        assert _call(manager, "GET", piece, "export?format=pdf").status_code == 422
