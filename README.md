@@ -46,11 +46,10 @@ endpoint) with per-call cost tracking and a monthly budget.
 | **Google** | Read-only OAuth for Analytics (GA4) and Search Console: tokens stored encrypted, a property and site chosen per client, 28 days of traffic and search numbers, the last good numbers kept when Google is unreachable, and a reconnect prompt when Google rejects the refresh token |
 | **Protection** | Per-user and per-tenant rate limits on strategy generation, uploads, re-index and search; structured JSON logs with request, tenant and job IDs and secret redaction |
 | **Onboarding** | A getting-started checklist on the dashboard (add a client, connect a model, generate a strategy) and a working New client button |
-| **Quality** | 549 API tests (97% coverage, 80% enforced in CI), 424 web unit tests, 8 Playwright end-to-end tests including WCAG 2.1 A and AA axe scans, database-level isolation tests, a retrieval hit-rate evaluation, a load smoke script, CI on every push |
+| **Quality** | 583 API tests (96% coverage, 80% enforced in CI), 438 web unit tests, 8 Playwright end-to-end tests including WCAG 2.1 A and AA axe scans, database-level isolation tests, a retrieval hit-rate evaluation, a load smoke script, CI on every push |
 
 Not built yet (see the [roadmap](#15-status-and-roadmap)): content generation, calendar, Kanban
-board, PDF reports, WordPress/Trello/Asana integrations, password reset, notifications, and
-tenant data export and deletion.
+board, PDF reports, WordPress/Trello/Asana integrations and notifications.
 
 ---
 
@@ -1033,7 +1032,7 @@ flowchart LR
 | 1. Foundation | Monorepo, Compose stack, auth, tenants, RBAC, RLS, isolation tests, CI | Done (deployment not done) |
 | 2. AI core | AI gateway and BYOM UI, RAG ingestion and retrieval, usage tracking | Done: a strategy runs on the user's own key with sources and cost recorded |
 | 3. Audit engine | Crawler, SEO checks, PageSpeed, social import, competitors, Google OAuth | Done: website, social and competitor audits with AI insights, Google Analytics and Search Console, and audit results in the client's RAG index |
-| 4. Generators | Tasks, 30-day calendar, content, variations, SEO scoring, SSE progress | Not started (the strategy generator was built early as the Phase 2 vertical slice) |
+| 4. Generators | Tasks, 30-day calendar, content, variations, SEO scoring, SSE progress | In progress: strategy versions and approval, the facts-based strategy and its background job with progress, cancel and cost estimate are done; tasks, calendar, content, variations and SEO scoring are not started |
 | 5. Collaboration and reports | Kanban, real-time, analytics, PDF reports, WordPress, Trello, Asana | Not started |
 | 6. Polish | Seed data, accessibility, performance, docs, pitch | Not started (axe accessibility checks and a load smoke test already exist) |
 
@@ -1042,12 +1041,10 @@ flowchart LR
 - Not built: notifications.
 - While the Google Cloud app is in Testing mode, Google expires refresh tokens after about 7
   days; the Analytics tab then asks an admin to reconnect and keeps showing the last numbers.
-- Automatic brand profile indexing does not create a job, so that document is polled. Strategy
-  generation is not a job, so it has no progress stream.
+- Automatic brand profile indexing does not create a job, so that document is polled.
 - Rate limits allow requests when Redis is unreachable, by design.
-- Knowledge currently auto-indexes the brand profile only; audit summaries and approved
-  content or strategies will use the same helper (`rag.auto_docs.sync_auto_document`) when those
-  features arrive.
+- Knowledge auto-indexes the brand profile, audit summaries and approved strategies through
+  `rag.auto_docs.sync_auto_document`; approved content will use the same helper when it arrives.
 - Tenants cannot yet enter their own model prices; models without a seeded price are "unpriced".
 - No deployment configuration is included yet (local Docker Compose only).
 
