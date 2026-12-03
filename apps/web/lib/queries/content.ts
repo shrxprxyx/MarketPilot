@@ -236,3 +236,39 @@ export function useSeoAnalysis(contentId: string, clientId: string) {
     },
   });
 }
+
+/** Writes `count` more versions of the text; `note` says why there are fewer than asked for. */
+export function useCreateVariations(contentId: string, clientId: string) {
+  const after = useAfterChange(contentId, clientId);
+  return useMutation({
+    mutationFn: (count: number) =>
+      apiFetch<{ content: ContentDetail; note: string | null }>(`/content/${contentId}/variations`, {
+        method: "POST",
+        body: JSON.stringify({ count }),
+      }),
+    onSuccess: ({ content }) => after(content),
+  });
+}
+
+/** Makes one variation the piece's text; the old winner is unmarked by the API in the same step. */
+export function useSelectWinner(contentId: string, clientId: string) {
+  const after = useAfterChange(contentId, clientId);
+  return useMutation({
+    mutationFn: (label: string) =>
+      apiFetch<ContentDetail>(`/content/${contentId}/variations/${label}/select`, { method: "POST" }),
+    onSuccess: after,
+  });
+}
+
+/** How a variation did, typed in by hand. An empty note clears it. */
+export function useRecordResults(contentId: string, clientId: string) {
+  const after = useAfterChange(contentId, clientId);
+  return useMutation({
+    mutationFn: ({ label, result_notes }: { label: string; result_notes: string | null }) =>
+      apiFetch<ContentDetail>(`/content/${contentId}/variations/${label}`, {
+        method: "PATCH",
+        body: JSON.stringify({ result_notes }),
+      }),
+    onSuccess: after,
+  });
+}

@@ -47,11 +47,17 @@ const update = vi.fn();
 const act = vi.fn();
 const previewEnabled = vi.fn();
 const analyse = vi.fn();
+const select = vi.fn();
+const create = vi.fn();
+const record = vi.fn();
 vi.mock("@/lib/queries/content", async (orig) => ({
   ...(await orig<typeof import("@/lib/queries/content")>()),
   useContent: () => query,
   useUpdateContent: () => ({ mutateAsync: (...a: unknown[]) => update(...a), isPending: false }),
   useContentAction: () => ({ mutateAsync: (...a: unknown[]) => act(...a), isPending: false }),
+  useSelectWinner: () => ({ mutate: (...a: unknown[]) => select(...a), isPending: false }),
+  useCreateVariations: () => ({ mutate: (...a: unknown[]) => create(...a), isPending: false }),
+  useRecordResults: () => ({ mutateAsync: (...a: unknown[]) => record(...a), isPending: false }),
   useSeoAnalysis: () => ({ mutate: (...a: unknown[]) => analyse(...a), isPending: false }),
   useContentPreview: (_id: string, enabled: boolean) => {
     previewEnabled(enabled);
@@ -78,7 +84,7 @@ beforeEach(() => {
   as("manager");
   query = { data: piece(), isLoading: false, isError: false };
   preview = { data: "<!doctype html><p>Rendered</p>", isLoading: false, isError: false };
-  [update, act, analyse, previewEnabled, download, toastSuccess, toastError, onBack].forEach((m) => m.mockReset());
+  [update, act, analyse, select, create, record, previewEnabled, download, toastSuccess, toastError, onBack].forEach((m) => m.mockReset());
 });
 
 const meta = {
@@ -233,6 +239,102 @@ describe("the SEO suggestions", () => {
     view();
     await userEvent.click(screen.getByRole("button", { name: "Use this title" }));
     expect(toastError).toHaveBeenCalledWith("A published piece cannot be edited.");
+  });
+});
+
+const v = (label: string, over = {}) => ({
+  id: `v-${label}`,
+  label,
+  body: `Text of ${label}`,
+  meta: {} as Record<string, unknown>,
+  is_selected: false,
+  result_notes: null as string | null,
+  ...over,
+});
+const withVariations = (variations: ReturnType<typeof v>[], over = {}) =>
+  piece({ variations, ...over });
+
+describe("the variations", () => {
+  const three = () => [
+    v("A", { is_selected: true }),
+    v("B", { meta: { angle: "hook", title: "A bolder title", warnings: ["Check the figure 12."] } }),
+    v("C", { meta: { angle: "tone" }, result_notes: "9 clicks" }),
+  ];
+
+  it("shows every version side by side with what it changes, and offers Mark winner on the others", () => {
+    query = { data: withVariations(three()), isLoading: false, isError: false };
+    view();
+    const box = screen.getByRole("region", { name: "Variations" });
+    expect(within(box).getAllByRole("heading", { level: 4 }).map((h) => h.textContent)).toEqual([
+      "Variation A",
+      "Variation B",
+      "Variation C",
+    ]);
+    expect(within(box).getByText("Current text")).toBeInTheDocument();
+    expect(within(box).getByText("Differs in its hook")).toBeInTheDocument();
+    expect(within(box).getByText("A bolder title")).toBeInTheDocument();
+    expect(within(box).getByText("Check the figure 12.")).toBeInTheDocument();
+    expect(within(box).getAllByRole("button", { name: "Mark winner" })).toHaveLength(2);
+  });
+
+  it("marks a winner, and says an approved piece goes back to review", async () => {
+    query = { data: withVariations(three(), { status: "approved" }), isLoading: false, isError: false };
+    view();
+    const second = screen.getAllByRole("button", { name: "Mark winner" })[0];
+    expect(screen.getAllByText(/sends the approved piece back to review/)).toHaveLength(2);
+    await userEvent.click(second);
+    expect(select).toHaveBeenCalledWith("B", expect.anything());
+  });
+
+  it("writes more variations, up to the room left, and shows why fewer came back", async () => {
+    query = { data: withVariations(three()), isLoading: false, isError: false };
+    view();
+    const count = screen.getByLabelText("How many more");
+    expect(within(count).getAllByRole("option").map((o) => o.textContent)).toEqual(["1", "2"]);
+    await userEvent.selectOptions(count, "2");
+    await userEvent.click(screen.getByRole("button", { name: "Write variations" }));
+    expect(create).toHaveBeenCalledWith(2, expect.anything());
+    create.mock.calls[0][1].onSuccess({ note: "Stopped after 1 variation(s): no model is set up." });
+    expect(await screen.findByText(/Stopped after 1 variation/)).toBeInTheDocument();
+  });
+
+  it("offers no way to add more when the piece has five", () => {
+    query = {
+      data: withVariations(["A", "B", "C", "D", "E"].map((l, i) => v(l, { is_selected: i === 0 }))),
+      isLoading: false,
+      isError: false,
+    };
+    view();
+    expect(screen.queryByRole("button", { name: "Write variations" })).not.toBeInTheDocument();
+  });
+
+  it("records results by hand, and clears them when emptied", async () => {
+    query = { data: withVariations(three()), isLoading: false, isError: false };
+    record.mockResolvedValue({});
+    view();
+    await userEvent.type(screen.getByLabelText("Results for B"), "  12 clicks ");
+    await userEvent.click(screen.getAllByRole("button", { name: "Save results" })[1]);
+    expect(record).toHaveBeenLastCalledWith({ label: "B", result_notes: "12 clicks" });
+    await userEvent.clear(screen.getByLabelText("Results for C"));
+    await userEvent.click(screen.getAllByRole("button", { name: "Save results" })[2]);
+    expect(record).toHaveBeenLastCalledWith({ label: "C", result_notes: null });
+  });
+
+  it("lets someone who cannot edit only read the results", () => {
+    as("member", "not-the-author");
+    query = { data: withVariations(three()), isLoading: false, isError: false };
+    view();
+    expect(screen.queryByRole("button", { name: "Mark winner" })).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Results for B")).not.toBeInTheDocument();
+    expect(screen.getByText("Results: 9 clicks")).toBeInTheDocument();
+  });
+
+  it("lets the author record results after the piece is published, though not edit it", () => {
+    as("member", "author");
+    query = { data: withVariations(three(), { status: "published" }), isLoading: false, isError: false };
+    view();
+    expect(screen.getByLabelText("Results for B")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Mark winner" })).not.toBeInTheDocument();
   });
 });
 
