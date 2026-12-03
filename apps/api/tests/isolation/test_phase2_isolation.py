@@ -1,9 +1,9 @@
 """
 DB-level tenant isolation for the Phase 2 tables (FR-TEN-05, SRS §11): ai_connections,
 task_model_routes, documents, document_chunks, usage_logs, strategies, jobs, audits and
-audit_findings, plus strategy_tasks and calendar_items. These use the plain
-tenant_id-only policy; the API-level 404 tests elsewhere do not prove the database enforces it,
-so these run as the non-owner app_user with FORCE RLS, like production.
+audit_findings, plus strategy_tasks, calendar_items, content_pieces and content_variations.
+These use the plain tenant_id-only policy; the API-level 404 tests elsewhere do not prove the
+database enforces it, so these run as the non-owner app_user with FORCE RLS, like production.
 """
 import uuid
 from collections.abc import AsyncGenerator, Callable
@@ -24,6 +24,7 @@ from app.models.ai_connection import AIConnection
 from app.models.audit import Audit, AuditFinding
 from app.models.calendar_item import CalendarItem
 from app.models.client import Client
+from app.models.content import ContentPiece, ContentVariation
 from app.models.document import EMBEDDING_DIM, Document, DocumentChunk
 from app.models.job import Job
 from app.models.strategy import Strategy
@@ -43,6 +44,7 @@ class Parents:
     document_id: UUID
     audit_id: UUID
     strategy_id: UUID
+    content_id: UUID
 
 
 def _row(tenant_id: UUID, p: Parents, *, rogue: bool = False) -> dict[str, Callable[[], Base]]:
@@ -121,6 +123,24 @@ def _row(tenant_id: UUID, p: Parents, *, rogue: bool = False) -> dict[str, Calla
             call_to_action="c",
             funnel_stage="awareness",
         ),
+        "content_pieces": lambda: ContentPiece(
+            tenant_id=tenant_id,
+            client_id=p.client_id,
+            type="blog",
+            title="Post",
+            target_keyword="k",
+            sources=[],
+            provider="openai",
+            model_used="gpt-4o-mini",
+            tokens_in=1,
+            tokens_out=1,
+        ),
+        "content_variations": lambda: ContentVariation(
+            tenant_id=tenant_id,
+            content_piece_id=p.content_id,
+            label="B" if rogue else "A",
+            body="Text",
+        ),
         "jobs": lambda: Job(tenant_id=tenant_id, type="document.index", payload={}),
         "audits": lambda: Audit(
             tenant_id=tenant_id, client_id=p.client_id, type="website", url="https://a.test"
@@ -132,7 +152,7 @@ def _row(tenant_id: UUID, p: Parents, *, rogue: bool = False) -> dict[str, Calla
     }
 
 
-TABLES = list(_row(uuid.uuid4(), Parents(*(uuid.uuid4(),) * 6)))
+TABLES = list(_row(uuid.uuid4(), Parents(*(uuid.uuid4(),) * 7)))
 
 
 async def _cleanup() -> None:
@@ -175,7 +195,17 @@ async def _seed(name: str, slug: str) -> tuple[Parents, dict[str, UUID]]:
         )
         session.add(parent_strategy)
         await session.flush()
-        parents = Parents(tenant.id, client.id, conn.id, doc.id, audit.id, parent_strategy.id)
+        # The parent of content variations; the content_pieces row below is a separate piece.
+        parent_piece = ContentPiece(
+            tenant_id=tenant.id, client_id=client.id, type="blog", title="Parent",
+            target_keyword="k", sources=[], provider="openai", model_used="gpt-4o-mini",
+            tokens_in=1, tokens_out=1,
+        )
+        session.add(parent_piece)
+        await session.flush()
+        parents = Parents(
+            tenant.id, client.id, conn.id, doc.id, audit.id, parent_strategy.id, parent_piece.id
+        )
         ids: dict[str, UUID] = {}
         for table, make in _row(tenant.id, parents).items():
             obj: Any = make()

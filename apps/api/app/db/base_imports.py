@@ -10,6 +10,7 @@ from app.models.brand_profile import BrandProfile  # noqa: F401
 from app.models.calendar_item import CalendarItem  # noqa: F401
 from app.models.client import Client  # noqa: F401
 from app.models.competitor import Competitor, CompetitorAnalysis  # noqa: F401
+from app.models.content import ContentPiece, ContentVariation  # noqa: F401
 from app.models.document import Document, DocumentChunk  # noqa: F401
 from app.models.google import GoogleLink, Integration  # noqa: F401
 from app.models.insight import AiInsight  # noqa: F401
