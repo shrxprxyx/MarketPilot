@@ -7,6 +7,7 @@ from app.models.ai_connection import AIConnection  # noqa: F401
 from app.models.audit import Audit, AuditFinding  # noqa: F401
 from app.models.audit_log import AuditLog  # noqa: F401
 from app.models.brand_profile import BrandProfile  # noqa: F401
+from app.models.calendar_item import CalendarItem  # noqa: F401
 from app.models.client import Client  # noqa: F401
 from app.models.competitor import Competitor, CompetitorAnalysis  # noqa: F401
 from app.models.document import Document, DocumentChunk  # noqa: F401
@@ -20,6 +21,7 @@ from app.models.password_reset import PasswordResetToken  # noqa: F401
 from app.models.refresh_token import RefreshToken  # noqa: F401
 from app.models.social import SocialAccount, SocialDaily, SocialPost  # noqa: F401
 from app.models.strategy import Strategy  # noqa: F401
+from app.models.strategy_task import StrategyTask  # noqa: F401
 from app.models.task_model_route import TaskModelRoute  # noqa: F401
 from app.models.tenant import Tenant  # noqa: F401
 from app.models.usage_log import UsageLog  # noqa: F401

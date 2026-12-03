@@ -1,13 +1,14 @@
 """
 DB-level tenant isolation for the Phase 2 tables (FR-TEN-05, SRS §11): ai_connections,
 task_model_routes, documents, document_chunks, usage_logs, strategies, jobs, audits and
-audit_findings. These use the plain
+audit_findings, plus strategy_tasks and calendar_items. These use the plain
 tenant_id-only policy; the API-level 404 tests elsewhere do not prove the database enforces it,
 so these run as the non-owner app_user with FORCE RLS, like production.
 """
 import uuid
 from collections.abc import AsyncGenerator, Callable
 from dataclasses import dataclass
+from datetime import date
 from decimal import Decimal
 from typing import Any
 from uuid import UUID
@@ -21,10 +22,12 @@ from app.db.base import Base
 from app.db.rls import set_rls_context
 from app.models.ai_connection import AIConnection
 from app.models.audit import Audit, AuditFinding
+from app.models.calendar_item import CalendarItem
 from app.models.client import Client
 from app.models.document import EMBEDDING_DIM, Document, DocumentChunk
 from app.models.job import Job
 from app.models.strategy import Strategy
+from app.models.strategy_task import StrategyTask
 from app.models.task_model_route import TaskModelRoute
 from app.models.tenant import Tenant
 from app.models.usage_log import UsageLog
@@ -39,6 +42,7 @@ class Parents:
     connection_id: UUID
     document_id: UUID
     audit_id: UUID
+    strategy_id: UUID
 
 
 def _row(tenant_id: UUID, p: Parents, *, rogue: bool = False) -> dict[str, Callable[[], Base]]:
@@ -92,6 +96,31 @@ def _row(tenant_id: UUID, p: Parents, *, rogue: bool = False) -> dict[str, Calla
             tokens_in=1,
             tokens_out=1,
         ),
+        "strategy_tasks": lambda: StrategyTask(
+            tenant_id=tenant_id,
+            strategy_id=p.strategy_id,
+            client_id=p.client_id,
+            position=1 if rogue else 0,
+            title="t",
+            description="d",
+            priority="p1",
+            effort_hours=Decimal("1.5"),
+            suggested_role="manager",
+            due_date=date(2026, 12, 5),
+        ),
+        "calendar_items": lambda: CalendarItem(
+            tenant_id=tenant_id,
+            strategy_id=p.strategy_id,
+            client_id=p.client_id,
+            position=1 if rogue else 0,
+            publish_date=date(2026, 12, 5),
+            channel="blog",
+            format="post",
+            topic="t",
+            target_keyword="k",
+            call_to_action="c",
+            funnel_stage="awareness",
+        ),
         "jobs": lambda: Job(tenant_id=tenant_id, type="document.index", payload={}),
         "audits": lambda: Audit(
             tenant_id=tenant_id, client_id=p.client_id, type="website", url="https://a.test"
@@ -103,7 +132,7 @@ def _row(tenant_id: UUID, p: Parents, *, rogue: bool = False) -> dict[str, Calla
     }
 
 
-TABLES = list(_row(uuid.uuid4(), Parents(*(uuid.uuid4(),) * 5)))
+TABLES = list(_row(uuid.uuid4(), Parents(*(uuid.uuid4(),) * 6)))
 
 
 async def _cleanup() -> None:
@@ -138,7 +167,15 @@ async def _seed(name: str, slug: str) -> tuple[Parents, dict[str, UUID]]:
         audit = Audit(tenant_id=tenant.id, client_id=client.id, type="website", url="https://p.test")
         session.add(audit)
         await session.flush()
-        parents = Parents(tenant.id, client.id, conn.id, doc.id, audit.id)
+        # The parent of tasks and calendar items; another month keeps it clear of the
+        # strategies row below, which has the unique (client, month, version).
+        parent_strategy = Strategy(
+            tenant_id=tenant.id, client_id=client.id, month="2026-10", version=1, plan={},
+            provider="openai", model_used="gpt-4o-mini", sources=[], tokens_in=1, tokens_out=1,
+        )
+        session.add(parent_strategy)
+        await session.flush()
+        parents = Parents(tenant.id, client.id, conn.id, doc.id, audit.id, parent_strategy.id)
         ids: dict[str, UUID] = {}
         for table, make in _row(tenant.id, parents).items():
             obj: Any = make()
