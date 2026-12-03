@@ -46,7 +46,7 @@ endpoint) with per-call cost tracking and a monthly budget.
 | **Google** | Read-only OAuth for Analytics (GA4) and Search Console: tokens stored encrypted, a property and site chosen per client, 28 days of traffic and search numbers, the last good numbers kept when Google is unreachable, and a reconnect prompt when Google rejects the refresh token |
 | **Protection** | Per-user and per-tenant rate limits on strategy generation, uploads, re-index and search; structured JSON logs with request, tenant and job IDs and secret redaction |
 | **Onboarding** | A getting-started checklist on the dashboard (add a client, connect a model, generate a strategy) and a working New client button |
-| **Quality** | 583 API tests (96% coverage, 80% enforced in CI), 438 web unit tests, 8 Playwright end-to-end tests including WCAG 2.1 A and AA axe scans, database-level isolation tests, a retrieval hit-rate evaluation, a load smoke script, CI on every push |
+| **Quality** | 592 API tests (96% coverage, 80% enforced in CI), 456 web unit tests, 8 Playwright end-to-end tests including WCAG 2.1 A and AA axe scans, database-level isolation tests, a retrieval hit-rate evaluation, a load smoke script, CI on every push |
 
 Not built yet (see the [roadmap](#15-status-and-roadmap)): content generation, calendar, Kanban
 board, PDF reports, WordPress/Trello/Asana integrations and notifications.
@@ -73,7 +73,7 @@ flowchart LR
         strategy["Strategy generator"]
     end
 
-    worker["Celery worker<br/>document indexing"]
+    worker["Celery worker<br/>indexing, audits, strategies"]
     pg[("PostgreSQL 16<br/>pgvector, RLS")]
     redis[("Redis<br/>queue and rate limits")]
     fastembed["fastembed<br/>BAAI/bge-small-en-v1.5<br/>runs locally"]
@@ -186,7 +186,7 @@ cd apps/api
 uv sync --all-groups
 uv run alembic upgrade head
 uv run uvicorn app.main:app --port 8000                          # API
-uv run celery -A app.jobs.celery_app worker --pool=solo -l info  # document indexing worker
+uv run celery -A app.jobs.celery_app worker --pool=solo -l info  # background worker: indexing, audits, strategies
 
 cd ../web
 pnpm install
@@ -892,10 +892,10 @@ Errors are RFC 7807 `application/problem+json`: `{ "status", "title", "detail" }
 
 | Layer | Tooling | What it covers | Count |
 | --- | --- | --- | --- |
-| API unit and integration | pytest, real Postgres and Redis, real embeddings | auth, RBAC, tenants and branding, invites, clients, knowledge and retrieval, jobs and SSE, rate limits, AI connections and gateway, provider contracts (streaming and embeddings against recorded responses), budget, strategies and grounding, audit log, logging and redaction, prompt safety, SSRF guard, worker model registration | 381 tests (incl. isolation and eval), 96% coverage |
+| API unit and integration | pytest, real Postgres and Redis, real embeddings | auth, RBAC, tenants and branding, invites, clients, knowledge and retrieval, jobs and SSE, rate limits, AI connections and gateway, provider contracts (streaming and embeddings against recorded responses), budget, strategies and grounding, audit log, logging and redaction, prompt safety, SSRF guard, worker model registration | 592 tests (incl. isolation and eval), 96% coverage |
 | Database isolation | pytest as the non-owner role | forced RLS on every tenant table: own rows visible, other tenants' invisible, no-context default deny, cross-tenant insert/update/delete refused, pooled-connection safety | in `tests/isolation/` |
 | Static checks | ruff, mypy, ESLint, `tsc` | lint, types | CI gates |
-| Web unit | Vitest + Testing Library | components, hooks, schemas, nav rules, job streaming | 353 tests |
+| Web unit | Vitest + Testing Library | components, hooks, schemas, nav rules, job streaming | 456 tests |
 | End to end | Playwright (Chromium) against the full stack and a stub LLM | AI models and usage; budget warning, hard stop and recovery; client section with knowledge; strategy with sources and cost; dashboard checklist and agency settings; live indexing progress; WCAG 2.1 A and AA axe scans | 8 tests |
 | Load smoke | `apps/api/scripts/load_smoke.py` | 50 concurrent users on read endpoints plus 5 concurrent indexing jobs; p95 target 300 ms | run by hand |
 | Retrieval quality | `rag_eval` | hit rate at k on a golden question set | runs inside pytest |
@@ -914,7 +914,7 @@ cd apps/api && uv run python scripts/load_smoke.py --base-url http://localhost:8
 cd apps/web && pnpm lint && pnpm exec tsc --noEmit
 cd apps/web && pnpm test            # on a small machine: pnpm exec vitest run --maxWorkers=2
 
-# End to end (needs Postgres, Redis, the API, the worker and a built web app running)
+# End to end (needs Postgres, Redis, the API, a worker and a built web app running; see below)
 cd apps/web && pnpm build && pnpm start      # in one terminal
 cd apps/web && pnpm e2e                       # in another
 ```
@@ -922,6 +922,19 @@ cd apps/web && pnpm e2e                       # in another
 The e2e tests seed usage through SQL (`docker exec` locally, or `psql` when `E2E_DATABASE_URL` is
 set) and run the API with `ALLOW_PRIVATE_BASE_URLS=true` because the stub LLM listens on
 `127.0.0.1`.
+
+Strategies are generated by the worker, so the worker needs the same setting and must be able to
+reach that address. The Compose worker runs in a container, where `127.0.0.1` is not your machine,
+so for the strategy and budget tests stop it (`docker compose stop worker`) and run a worker on the
+host instead:
+
+```bash
+cd apps/api
+ALLOW_PRIVATE_BASE_URLS=true uv run celery -A app.jobs.celery_app worker --pool=solo -l info
+```
+
+Without this the strategy and budget tests fail, because the worker cannot call the stub model.
+Start the Compose worker again afterwards (`docker compose start worker`).
 
 **Continuous integration** (`.github/workflows/ci.yml`) runs on every push to `main` and every
 pull request:
