@@ -45,6 +45,9 @@ vi.mock("@/components/analytics/analytics-section", () => ({
 vi.mock("@/components/strategy/strategy-section", () => ({
   StrategySection: ({ clientId }: { clientId: string }) => <div>strategy-panel {clientId}</div>,
 }));
+vi.mock("@/components/content/content-section", () => ({
+  ContentSection: ({ clientId }: { clientId: string }) => <div>content-panel {clientId}</div>,
+}));
 
 beforeEach(() => {
   query = { data: client(), isLoading: false, error: null };
@@ -57,6 +60,13 @@ describe("ClientPage", () => {
     render(<ClientPage id="c1" />);
     expect(screen.getByRole("tab", { name: "Analytics" })).toHaveAttribute("aria-selected", "true");
     expect(screen.getByText("analytics-panel c1")).toBeInTheDocument();
+  });
+
+  it("opens the Content tab when the address asks for it", () => {
+    search = "tab=content";
+    render(<ClientPage id="c1" />);
+    expect(screen.getByRole("tab", { name: "Content" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByText("content-panel c1")).toBeInTheDocument();
   });
 
   it("ignores a tab name it does not know", () => {
@@ -77,13 +87,14 @@ describe("ClientPage", () => {
     expect(screen.getByText("Archived")).toBeInTheDocument();
   });
 
-  it("has Overview, Brand profile, Knowledge, Strategy and Audits tabs, with Overview selected first", () => {
+  it("has Overview, Brand profile, Knowledge, Strategy, Content and Audits tabs, with Overview selected first", () => {
     render(<ClientPage id="c1" />);
     expect(screen.getAllByRole("tab").map((t) => t.textContent)).toEqual([
       "Overview",
       "Brand profile",
       "Knowledge",
       "Strategy",
+      "Content",
       "Audits",
       "Social",
       "Competitors",

@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { apiFetch } from "@/lib/api/client";
-import { isFinished, watchJob, type JobEvent } from "@/lib/api/job-stream";
+import { newKey, waitForJob, type GenerationProgress } from "@/lib/api/job-wait";
 import { fetchAllPages } from "@/lib/api/pagination";
 import { ApiError } from "@/lib/api/problem";
 
@@ -60,43 +60,6 @@ export function useApproveStrategy(clientId: string) {
 // Idempotency keys of requests whose answer never arrived, by client and month. Kept outside
 // the component so that leaving the tab and trying again still counts as the same request.
 const pendingKeys = new Map<string, string>();
-
-// randomUUID exists only on https and localhost; the fallback covers plain http on a LAN.
-const newKey = () =>
-  globalThis.crypto?.randomUUID?.() ??
-  `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
-
-const POLL_MS = 3000;
-
-export type GenerationProgress = { progress: number; message: string | null };
-
-/**
- * Resolves with the finished job. Follows it over SSE; the stream is not always available
- * (proxies, connection limits), so the job is also polled and whichever answers first wins.
- */
-function waitForJob(jobId: string, onProgress: (p: GenerationProgress) => void): Promise<JobEvent> {
-  return new Promise((resolve) => {
-    let settled = false;
-    let stop = () => {};
-    const timer = setInterval(async () => {
-      try {
-        see(await apiFetch<JobEvent>(`/jobs/${jobId}`));
-      } catch {
-        /* keep trying; the stream or the next poll may get through */
-      }
-    }, POLL_MS);
-    function see(event: JobEvent) {
-      if (settled) return;
-      onProgress({ progress: event.progress, message: event.message });
-      if (!isFinished(event.status)) return;
-      settled = true;
-      clearInterval(timer);
-      stop();
-      resolve(event);
-    }
-    stop = watchJob(jobId, { onEvent: see, onDisconnect: () => {} });
-  });
-}
 
 /** Starts a strategy job and resolves with the new version once the job has finished. */
 export function useGenerateStrategy(clientId: string) {

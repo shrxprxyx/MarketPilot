@@ -39,6 +39,25 @@ export const STUB_CALENDAR = {
   ],
 };
 
+// Content: a social post, and a blog post written in two calls (an outline, then the draft).
+export const STUB_POST = {
+  title: "Launch post",
+  body: "Fresh beans are here. Come and taste the difference #coffee",
+  meta: { hashtags: ["#coffee"] },
+  keywords: [],
+};
+export const STUB_OUTLINE = {
+  title: "Cold brew at home",
+  sections: [1, 2, 3].map((n) => ({ heading: `Step ${n}`, points: ["a point"] })),
+};
+export const STUB_BLOG = {
+  title: "Cold brew at home",
+  // Between 800 and 2000 words, as a blog draft must be.
+  body: "## Step 1\n\n" + Array(900).fill("brew").join(" "),
+  meta: { meta_description: "How to make cold brew." },
+  keywords: ["cold brew"],
+};
+
 export const STUB_USAGE = { prompt_tokens: 321, completion_tokens: 123 };
 
 // A strategy is written in three model calls: the plan, then its tasks, then its calendar.
@@ -51,6 +70,9 @@ function answerFor(chat: Chat): unknown {
   const prompt = chat.messages.map((m) => m.content).join(" ");
   if (prompt.includes("Write 8 to 20 concrete tasks")) return STUB_TASKS;
   if (prompt.includes("Write a content calendar")) return STUB_CALENDAR;
+  if (prompt.includes("Write an outline for a blog post")) return STUB_OUTLINE;
+  if (prompt.includes("Write the blog post from the outline")) return STUB_BLOG;
+  if (prompt.includes("post of at most")) return STUB_POST;
   return STUB_PLAN;
 }
 

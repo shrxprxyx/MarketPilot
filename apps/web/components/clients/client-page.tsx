@@ -8,6 +8,7 @@ import { CompetitorsSection } from "@/components/competitors/competitors-section
 import { SocialSection } from "@/components/social/social-section";
 import { BrandProfileForm } from "@/components/clients/brand-profile-form";
 import { ClientOverview } from "@/components/clients/client-overview";
+import { ContentSection } from "@/components/content/content-section";
 import { KnowledgeSection } from "@/components/knowledge/knowledge-section";
 import { StrategySection } from "@/components/strategy/strategy-section";
 import { Badge } from "@/components/ui/badge";
@@ -17,7 +18,8 @@ import { ApiError } from "@/lib/api/problem";
 import { useClient } from "@/lib/queries/clients";
 
 const TABS = [
-  "overview", "brand", "knowledge", "strategy", "audits", "social", "competitors", "analytics",
+  "overview", "brand", "knowledge", "strategy", "content", "audits", "social", "competitors",
+  "analytics",
 ];
 
 const BackLink = () => (
@@ -77,6 +79,7 @@ export function ClientPage({ id }: { id: string }) {
           <TabsTrigger value="brand">Brand profile</TabsTrigger>
           <TabsTrigger value="knowledge">Knowledge</TabsTrigger>
           <TabsTrigger value="strategy">Strategy</TabsTrigger>
+          <TabsTrigger value="content">Content</TabsTrigger>
           <TabsTrigger value="audits">Audits</TabsTrigger>
           <TabsTrigger value="social">Social</TabsTrigger>
           <TabsTrigger value="competitors">Competitors</TabsTrigger>
@@ -94,6 +97,9 @@ export function ClientPage({ id }: { id: string }) {
         </TabsContent>
         <TabsContent value="strategy" className="pt-6">
           <StrategySection clientId={client.id} />
+        </TabsContent>
+        <TabsContent value="content" className="pt-6">
+          <ContentSection clientId={client.id} />
         </TabsContent>
         <TabsContent value="audits" className="pt-6">
           <AuditsSection clientId={client.id} />

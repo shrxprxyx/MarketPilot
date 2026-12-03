@@ -1,0 +1,149 @@
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useState } from "react";
+import { apiFetch } from "@/lib/api/client";
+import { newKey, waitForJob, type GenerationProgress } from "@/lib/api/job-wait";
+import { ApiError } from "@/lib/api/problem";
+import type { StrategySource } from "@/lib/queries/strategies";
+
+export type ContentType = "blog" | "social";
+export type SocialPlatform = "linkedin" | "facebook" | "instagram" | "x";
+export type ContentStatus = "draft" | "review" | "approved" | "published";
+
+export const SOCIAL_PLATFORMS: SocialPlatform[] = ["linkedin", "facebook", "instagram", "x"];
+export const PLATFORM_LABELS: Record<SocialPlatform, string> = {
+  linkedin: "LinkedIn",
+  facebook: "Facebook",
+  instagram: "Instagram",
+  x: "X",
+};
+
+export type ContentSummary = {
+  id: string;
+  client_id: string;
+  calendar_item_id: string | null;
+  strategy_id: string | null;
+  type: ContentType;
+  platform: SocialPlatform | null;
+  title: string;
+  status: ContentStatus;
+  target_keyword: string;
+  seo_score: number | null;
+  voice_score: number | null;
+  created_by: string | null;
+  created_at: string;
+};
+
+export type ContentVariation = {
+  id: string;
+  label: string;
+  body: string;
+  meta: Record<string, unknown>;
+  is_selected: boolean;
+  result_notes: string | null;
+};
+
+export type ContentDetail = ContentSummary & {
+  outline: Record<string, unknown> | null;
+  published_url: string | null;
+  published_at: string | null;
+  approved_by: string | null;
+  approved_at: string | null;
+  sources: StrategySource[];
+  warnings: string[];
+  provider: string;
+  model_used: string;
+  tokens_in: number;
+  tokens_out: number;
+  cost_usd: string | null; // null = no price known for the model
+  variations: ContentVariation[];
+};
+
+/** "" means any. */
+export type ContentFilters = { status: ContentStatus | ""; type: ContentType | "" };
+
+const PAGE = 20;
+
+export function useContentList(clientId: string, filters: ContentFilters) {
+  return useInfiniteQuery({
+    queryKey: ["content", clientId, filters],
+    queryFn: ({ pageParam }) => {
+      const query = new URLSearchParams({ limit: String(PAGE) });
+      if (pageParam) query.set("cursor", pageParam);
+      if (filters.status) query.set("status", filters.status);
+      if (filters.type) query.set("type", filters.type);
+      return apiFetch<{ items: ContentSummary[]; next_cursor: string | null }>(
+        `/clients/${clientId}/content?${query}`,
+      );
+    },
+    initialPageParam: null as string | null,
+    getNextPageParam: (last) => last.next_cursor,
+  });
+}
+
+export function useContent(contentId: string | null) {
+  return useQuery({
+    queryKey: ["content-detail", contentId],
+    queryFn: () => apiFetch<ContentDetail>(`/content/${contentId}`),
+    enabled: contentId !== null,
+  });
+}
+
+/** A free-form request, or a calendar item, which supplies its own type, topic and keyword. */
+export type ContentRequest =
+  | { calendar_item_id: string }
+  | {
+      type: ContentType;
+      platform?: SocialPlatform;
+      topic: string;
+      target_keyword: string;
+      notes?: string;
+    };
+
+// Idempotency keys of requests whose answer never arrived, by request. Kept outside the
+// component so that leaving the tab and trying again still counts as the same request.
+const pendingKeys = new Map<string, string>();
+
+/** Starts a content job and resolves with the new piece once the job has finished. */
+export function useGenerateContent(clientId: string) {
+  const qc = useQueryClient();
+  const [progress, setProgress] = useState<GenerationProgress | null>(null);
+  const [jobId, setJobId] = useState<string | null>(null);
+  const mutation = useMutation({
+    mutationFn: async (request: ContentRequest) => {
+      const id = `${clientId}:${JSON.stringify(request)}`;
+      const key = pendingKeys.get(id) ?? newKey();
+      pendingKeys.set(id, key);
+      // Retrying after a lost response reuses the key, so the API returns the job it already
+      // queued instead of calling the model again.
+      const started = await apiFetch<{ job_id: string }>(`/clients/${clientId}/content`, {
+        method: "POST",
+        headers: { "Idempotency-Key": key },
+        body: JSON.stringify(request),
+      });
+      pendingKeys.delete(id); // the job exists; a later click is a new generation
+      setProgress({ progress: 0, message: "Queued" });
+      setJobId(started.job_id);
+      const job = await waitForJob(started.job_id, setProgress);
+      if (job.status === "cancelled") {
+        throw new ApiError(499, "Cancelled", "Writing was cancelled. Nothing was saved.");
+      }
+      const contentId = job.result_ref?.content_id;
+      if (job.status !== "succeeded" || typeof contentId !== "string") {
+        const detail = job.error ?? "The content was not written.";
+        // Setup problems (no model, budget reached) are fixed in AI models.
+        throw new ApiError(/AI models/.test(detail) ? 409 : 502, "Content failed", detail);
+      }
+      return apiFetch<ContentDetail>(`/content/${contentId}`);
+    },
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["content", clientId] }),
+    onSettled: () => {
+      setProgress(null);
+      setJobId(null);
+      qc.invalidateQueries({ queryKey: ["budget"] }); // the calls made change this month's spend
+    },
+  });
+  // The job stops at its next checkpoint; calls already made stay in the usage log.
+  const cancel = () =>
+    jobId ? apiFetch(`/jobs/${jobId}`, { method: "DELETE" }) : Promise.resolve(null);
+  return { ...mutation, progress, cancel };
+}
