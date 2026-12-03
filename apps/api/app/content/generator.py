@@ -120,28 +120,20 @@ def _messages(user: str, schema: type[BaseModel]) -> list[Message]:
     return [{"role": "system", "content": CONTENT_RULES}, {"role": "user", "content": prompt}]
 
 
-def build_outline_messages(
-    client: Client, profile: BrandProfile | None, brief: Brief, chunks: list[RetrievedChunk]
-) -> list[Message]:
+def build_outline_messages(inputs: str) -> list[Message]:
     return _messages(
-        _inputs(client, profile, brief, chunks)
+        inputs
         + "Write an outline for a blog post on this brief, with 3 to 8 sections, each with a "
         "heading and the points it makes. The title should include the target keyword.\n",
         BlogOutline,
     )
 
 
-def build_draft_messages(
-    client: Client,
-    profile: BrandProfile | None,
-    brief: Brief,
-    chunks: list[RetrievedChunk],
-    outline: BlogOutline,
-) -> list[Message]:
+def build_draft_messages(inputs: str, outline: BlogOutline) -> list[Message]:
     outline_json = untrusted(json.dumps(outline.model_dump()))
     approved = f'<source id="outline" title="Approved outline">\n{outline_json}\n</source>'
     return _messages(
-        _inputs(client, profile, brief, chunks)
+        inputs
         + f"The approved outline (written earlier; follow it):\n{approved}\n\n"
         f"Write the blog post from the outline, between {BLOG_MIN_WORDS} and {BLOG_MAX_WORDS} "
         "words, as Markdown in `body`: one `##` heading per outline section, the target keyword "
@@ -152,15 +144,9 @@ def build_draft_messages(
     )
 
 
-def build_social_messages(
-    client: Client,
-    profile: BrandProfile | None,
-    brief: Brief,
-    chunks: list[RetrievedChunk],
-    platform: Platform,
-) -> list[Message]:
+def build_social_messages(inputs: str, platform: Platform) -> list[Message]:
     return _messages(
-        _inputs(client, profile, brief, chunks)
+        inputs
         + f"{platforms.prompt_rules(platform)} Put any hashtags at the end of the post text "
         "itself, and list them in `meta.hashtags`. `title` is a short label for the post, "
         "not part of it.\n",
@@ -270,8 +256,10 @@ async def generate_blog(
     checkpoint: Checkpoint | None = None,
 ) -> GeneratedContent:
     """Raises gateway.GatewayError on failure; nothing is stored by this function either way."""
-    client_id = client.id  # a checkpoint commits, which expires ORM objects
+    # A checkpoint commits, which expires ORM objects: read everything from them first.
+    client_id = client.id
     profile, chunks = await _load(db, tenant_id=tenant_id, client=client, brief=brief)
+    inputs = _inputs(client, profile, brief, chunks)
     async def ask(
         messages: list[Message], schema: type[T]
     ) -> tuple[T, gateway.GatewayResult]:
@@ -283,11 +271,11 @@ async def generate_blog(
     await _tick(checkpoint, 5, "Sources ready")
 
     outline, outline_result = await ask(
-        build_outline_messages(client, profile, brief, chunks), BlogOutline
+        build_outline_messages(inputs), BlogOutline
     )
     await _tick(checkpoint, 40, "Outline written")
 
-    messages = build_draft_messages(client, profile, brief, chunks, outline)
+    messages = build_draft_messages(inputs, outline)
     draft, draft_result = await ask(messages, ContentDraft)
     results = [outline_result, draft_result]
     warnings: list[str] = []
@@ -330,8 +318,9 @@ async def generate_social(
     checkpoint: Checkpoint | None = None,
 ) -> GeneratedContent:
     """Raises gateway.GatewayError on failure; nothing is stored by this function either way."""
-    client_id = client.id
+    client_id = client.id  # see generate_blog: read the ORM objects before any checkpoint
     profile, chunks = await _load(db, tenant_id=tenant_id, client=client, brief=brief)
+    inputs = _inputs(client, profile, brief, chunks)
     async def ask(
         messages: list[Message], schema: type[T]
     ) -> tuple[T, gateway.GatewayResult]:
@@ -342,7 +331,7 @@ async def generate_social(
 
     await _tick(checkpoint, 5, "Sources ready")
 
-    messages = build_social_messages(client, profile, brief, chunks, platform)
+    messages = build_social_messages(inputs, platform)
     draft, result = await ask(messages, ContentDraft)
     results = [result]
     body = draft.body.strip()
