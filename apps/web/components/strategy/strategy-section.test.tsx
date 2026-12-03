@@ -35,6 +35,13 @@ const strategy = (over = {}) => ({
   ...over,
 });
 
+// The tasks have their own tests; here only what the section tells them matters.
+vi.mock("@/components/strategy/strategy-tasks", () => ({
+  StrategyTasks: (p: { strategyId: string; month: string; canEdit: boolean }) => (
+    <div data-testid="tasks">{`${p.strategyId} ${p.month} canEdit=${p.canEdit}`}</div>
+  ),
+}));
+
 let list: { data?: unknown[]; isLoading: boolean; isError: boolean } = {
   data: [strategy()],
   isLoading: false,
@@ -448,5 +455,23 @@ describe("cancelling a generation", () => {
     await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
     expect(cancel).toHaveBeenCalledTimes(1);
     expect(await screen.findByRole("button", { name: "Cancelling…" })).toBeDisabled();
+  });
+});
+
+describe("tasks of the shown version", () => {
+  it("shows the tasks of the version in view, editable for a manager", () => {
+    as("manager");
+    render(<StrategySection clientId="c1" />);
+    expect(screen.getByTestId("tasks")).toHaveTextContent("s1 2026-12 canEdit=true");
+  });
+
+  it("is read-only for a member and for a superseded version", async () => {
+    as("member");
+    const { rerender } = render(<StrategySection clientId="c1" />);
+    expect(screen.getByTestId("tasks")).toHaveTextContent("canEdit=false");
+    as("manager");
+    setList([strategy({ status: "superseded" })]);
+    rerender(<StrategySection clientId="c1" />);
+    expect(screen.getByTestId("tasks")).toHaveTextContent("canEdit=false");
   });
 });
