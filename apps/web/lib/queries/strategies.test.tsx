@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { ApiError } from "@/lib/api/problem";
 import { useBudget } from "@/lib/queries/budget";
-import { useGenerateStrategy, useStrategies } from "@/lib/queries/strategies";
+import { useApproveStrategy, useGenerateStrategy, useStrategies } from "@/lib/queries/strategies";
 
 const calls: { path: string; init?: RequestInit }[] = [];
 let postFails = false;
@@ -182,5 +182,22 @@ describe("strategy hooks", () => {
     } finally {
       vi.unstubAllGlobals();
     }
+  });
+
+  it("approves a version with a POST and refetches the list", async () => {
+    const { result } = renderHook(
+      () => ({ list: useStrategies("c1"), approve: useApproveStrategy("c1") }),
+      { wrapper },
+    );
+    await waitFor(() => expect(result.current.list.isSuccess).toBe(true));
+    await act(async () => {
+      await result.current.approve.mutateAsync("s1");
+    });
+    const post = calls.find((c) => c.path === "/strategies/s1/approve");
+    expect(post?.init?.method).toBe("POST");
+    await waitFor(
+      () =>
+        expect(calls.filter((c) => c.path === "/clients/c1/strategies?limit=100").length).toBe(2),
+    );
   });
 });

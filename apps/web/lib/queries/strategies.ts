@@ -36,12 +36,24 @@ export type Strategy = {
   tokens_out: number;
   cost_usd: string | null; // null = no price known for the model
   created_at: string;
+  approved_by: string | null;
+  approved_at: string | null;
 };
 
 export function useStrategies(clientId: string) {
   return useQuery({
     queryKey: ["strategies", clientId],
     queryFn: () => fetchAllPages<Strategy>(`/clients/${clientId}/strategies`),
+  });
+}
+
+/** Approves a version; the API supersedes the month's previously approved one. */
+export function useApproveStrategy(clientId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (strategyId: string) =>
+      apiFetch<Strategy>(`/strategies/${strategyId}/approve`, { method: "POST" }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["strategies", clientId] }),
   });
 }
 

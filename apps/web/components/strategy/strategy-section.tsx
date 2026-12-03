@@ -5,13 +5,25 @@ import { useState } from "react";
 import { Field, FormError } from "@/components/auth/auth-card";
 import { SpendBar } from "@/components/budget/spend-bar";
 import { StrategyView } from "@/components/strategy/strategy-view";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ApiError } from "@/lib/api/problem";
 import { useSession } from "@/lib/auth/session-store";
 import { useBudget, useEstimate } from "@/lib/queries/budget";
 import { formatCost } from "@/lib/usage";
-import { useGenerateStrategy, useStrategies, type Strategy } from "@/lib/queries/strategies";
+import {
+  useApproveStrategy,
+  useGenerateStrategy,
+  useStrategies,
+  type Strategy,
+} from "@/lib/queries/strategies";
+
+const STATUS_LABEL: Record<string, string> = {
+  draft: "Draft",
+  approved: "Approved",
+  superseded: "Superseded",
+};
 
 const currentMonth = () => {
   const d = new Date();
@@ -23,6 +35,7 @@ export function StrategySection({ clientId }: { clientId: string }) {
   const canWrite = role === "admin" || role === "manager";
   const { data, isLoading, isError } = useStrategies(clientId);
   const generate = useGenerateStrategy(clientId);
+  const approve = useApproveStrategy(clientId);
   const budget = useBudget(canWrite).data;
   const [month, setMonth] = useState(currentMonth);
   // Only a hard stop blocks; otherwise the bar warns and generation stays available.
@@ -36,6 +49,22 @@ export function StrategySection({ clientId }: { clientId: string }) {
   const items = data ?? [];
   const shown = picked ?? items[0];
   const hasMonth = items.some((s) => s.month === month);
+  const approvedNow = shown
+    ? items.find((s) => s.month === shown.month && s.status === "approved" && s.id !== shown.id)
+    : undefined;
+
+  async function approveShown(s: Strategy) {
+    setError(null);
+    try {
+      setPicked(await approve.mutateAsync(s.id));
+    } catch (e) {
+      setError(
+        e instanceof ApiError
+          ? { status: e.status, detail: e.detail }
+          : { status: 0, detail: "Something went wrong. Please try again." },
+      );
+    }
+  }
 
   async function run() {
     setError(null);
@@ -138,6 +167,29 @@ export function StrategySection({ clientId }: { clientId: string }) {
               </Button>
             ))}
           </div>
+          {shown && (
+            <div className="flex flex-wrap items-center gap-3">
+              <Badge variant={shown.status === "approved" ? "default" : "outline"}>
+                {STATUS_LABEL[shown.status] ?? shown.status}
+              </Badge>
+              {canWrite && shown.status !== "approved" && (
+                <Button
+                  size="sm"
+                  className="cursor-pointer"
+                  disabled={approve.isPending}
+                  onClick={() => approveShown(shown)}
+                >
+                  {approve.isPending ? "Approving…" : "Approve"}
+                </Button>
+              )}
+              {canWrite && shown.status !== "approved" && approvedNow && (
+                <span className="text-sm text-muted-foreground">
+                  Approving this replaces v{approvedNow.version} as the approved plan for{" "}
+                  {shown.month}.
+                </span>
+              )}
+            </div>
+          )}
           {shown && (
             <StrategyView
               strategy={shown}

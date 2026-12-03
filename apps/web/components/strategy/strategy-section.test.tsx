@@ -43,8 +43,10 @@ let list: { data?: unknown[]; isLoading: boolean; isError: boolean } = {
 let pending = false;
 let progress: { progress: number; message: string | null } | null = null;
 const generate = vi.fn();
+const approve = vi.fn();
 vi.mock("@/lib/queries/strategies", () => ({
   useStrategies: () => list,
+  useApproveStrategy: () => ({ mutateAsync: (...a: unknown[]) => approve(...a), isPending: false }),
   useGenerateStrategy: () => ({
     mutateAsync: (...a: unknown[]) => generate(...a),
     isPending: pending,
@@ -102,6 +104,7 @@ beforeEach(() => {
   estimate = {};
   estimateArgs.length = 0;
   generate.mockReset();
+  approve.mockReset();
   useSession.getState().clear();
 });
 
@@ -383,5 +386,50 @@ describe("roles", () => {
     expect(screen.getByText("Grow subscriptions through email.")).toBeInTheDocument();
     expect(screen.queryByLabelText("Month")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /generate|regenerate/i })).not.toBeInTheDocument();
+  });
+});
+
+describe("approval", () => {
+  it("shows each version's status and lets a manager approve a draft", async () => {
+    as("manager");
+    approve.mockResolvedValue(strategy({ status: "approved" }));
+    render(<StrategySection clientId="c1" />);
+    expect(screen.getByText("Draft")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Approve" }));
+    expect(approve).toHaveBeenCalledWith("s1");
+    expect(await screen.findByText("Approved")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Approve" })).not.toBeInTheDocument();
+  });
+
+  it("says which version approving will replace", () => {
+    as("admin");
+    setList([
+      strategy({ id: "s2", version: 2 }),
+      strategy({ id: "s1", version: 1, status: "approved" }),
+    ]);
+    render(<StrategySection clientId="c1" />);
+    expect(screen.getByText(/replaces v1 as the approved plan for 2026-12/)).toBeInTheDocument();
+  });
+
+  it("offers no approve button on an approved version, and none to members", () => {
+    as("manager");
+    setList([strategy({ status: "approved" })]);
+    const { unmount } = render(<StrategySection clientId="c1" />);
+    expect(screen.getByText("Approved")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Approve" })).not.toBeInTheDocument();
+    unmount();
+    as("member");
+    setList([strategy()]);
+    render(<StrategySection clientId="c1" />);
+    expect(screen.getByText("Draft")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Approve" })).not.toBeInTheDocument();
+  });
+
+  it("shows the problem when approving fails", async () => {
+    as("manager");
+    approve.mockRejectedValue(new ApiError(409, "Conflict", "Another version was approved first."));
+    render(<StrategySection clientId="c1" />);
+    await userEvent.click(screen.getByRole("button", { name: "Approve" }));
+    expect(await screen.findByText("Another version was approved first.")).toBeInTheDocument();
   });
 });
