@@ -3,7 +3,6 @@ Auto-ingest of the brand profile (FR-RAG-02). Embeddings and retrieval are real;
 the Celery hand-off is replaced, so tests run the queued ingestion explicitly.
 """
 import asyncio
-import json
 from typing import Any
 from uuid import UUID
 
@@ -24,7 +23,7 @@ from app.models.membership import Membership
 from app.models.user import User
 from app.rag.auto_docs import brand_profile_document_text
 from app.rag.ingest import ingest_document
-from tests.strategy_helpers import generate
+from tests.strategy_helpers import generate, stage_reply
 
 client = TestClient(app, raise_server_exceptions=False)
 
@@ -294,7 +293,7 @@ def test_strategy_excludes_profile_chunks_and_has_the_profile_once(
     async def fake_post(url: str, headers: dict[str, str], body: dict[str, Any]) -> Any:
         seen.append(body)
         return {
-            "choices": [{"message": {"content": json.dumps(plan)}}],
+            "choices": [{"message": {"content": stage_reply(body, plan)}}],
             "usage": {"prompt_tokens": 10, "completion_tokens": 5},
         }
 
@@ -312,7 +311,7 @@ def test_strategy_excludes_profile_chunks_and_has_the_profile_once(
     assert made.strategy is not None, made.error
     titles = {s["document_title"] for s in made.strategy["sources"]}
     assert titles == {"Pirate rum notes"}  # the auto profile document is not a "source"
-    prompt = "\n".join(m["content"] for m in seen[-1]["messages"])
+    prompt = "\n".join(m["content"] for m in seen[0]["messages"])
     assert prompt.count("Playful pirate captain") == 1
 
 

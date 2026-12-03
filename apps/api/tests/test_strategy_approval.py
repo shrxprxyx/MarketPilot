@@ -2,7 +2,6 @@
 superseding, audit trail, roles, and the auto-indexed strategy document."""
 
 import asyncio
-import json
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 from uuid import UUID, uuid4
@@ -20,7 +19,7 @@ from app.db.rls import set_rls_context
 from app.main import app
 from app.models.membership import Membership
 from app.models.user import User
-from tests.strategy_helpers import generate
+from tests.strategy_helpers import generate, stage_reply
 
 client = TestClient(app, raise_server_exceptions=False)
 
@@ -88,7 +87,7 @@ def _queue(monkeypatch: pytest.MonkeyPatch) -> list[UUID]:
 def _model(monkeypatch: pytest.MonkeyPatch) -> None:
     async def fake_post(url: str, headers: dict[str, str], body: dict[str, Any]) -> Any:
         return {
-            "choices": [{"message": {"content": json.dumps(PLAN)}}],
+            "choices": [{"message": {"content": stage_reply(body, PLAN)}}],
             "usage": {"prompt_tokens": 10, "completion_tokens": 10},
         }
 

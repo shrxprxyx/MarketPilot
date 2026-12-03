@@ -6,7 +6,6 @@ never leaks between tests.
 """
 import asyncio
 import itertools
-import json
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Any
@@ -28,7 +27,7 @@ from app.main import app
 from app.models.membership import Membership
 from app.models.usage_log import UsageLog
 from app.models.user import User
-from tests.strategy_helpers import Generated, generate
+from tests.strategy_helpers import Generated, generate, stage_reply
 
 client = TestClient(app, raise_server_exceptions=False)
 _counter = itertools.count(1)
@@ -70,7 +69,7 @@ def provider_calls(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
     async def fake_post(url: str, headers: dict[str, str], body: dict[str, Any]) -> Any:
         seen.append(body)
         return {
-            "choices": [{"message": {"content": json.dumps(PLAN)}}],
+            "choices": [{"message": {"content": stage_reply(body, PLAN)}}],
             "usage": {"prompt_tokens": 100, "completion_tokens": 50},
         }
 
@@ -344,7 +343,7 @@ def test_unpriced_model_is_allowed_without_hard_stop(
     t = _tenant(model="some-unpriced-model")
     _set_budget(t, 5, hard_stop=False)
     assert _generate(t).ok
-    assert _budget(t.token).json()["unpriced_calls"] == 1
+    assert _budget(t.token).json()["unpriced_calls"] == 3  # each of the three stages
 
 
 def test_hard_stop_falls_back_to_a_priced_model(provider_calls: list[dict[str, Any]]) -> None:
@@ -376,10 +375,10 @@ def test_estimate_covers_every_stage_of_the_run(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     t = _tenant("gpt-4o-mini")  # 0.15 in / 0.60 out per 1M tokens
+    three = _estimate(t.token, t.client_id).json()  # the real pipeline: plan, tasks, calendar
+    monkeypatch.setattr(generator, "STRATEGY_STAGES", 1)
+    monkeypatch.setattr(ai_budget_api, "STRATEGY_STAGES", 1)
     one = _estimate(t.token, t.client_id).json()
-    monkeypatch.setattr(generator, "STRATEGY_STAGES", 3)
-    monkeypatch.setattr(ai_budget_api, "STRATEGY_STAGES", 3)
-    three = _estimate(t.token, t.client_id).json()
     prompt, cap = one["tokens_in_est"], one["tokens_out_max"]
     assert one["stages"] == 1 and three["stages"] == 3
     assert three["tokens_out_max"] == 3 * cap
@@ -426,7 +425,7 @@ def test_estimate_returns_tokens_and_max_cost_without_calling_the_model(
     r = _estimate(t.token, t.client_id)
     assert r.status_code == 200, r.text
     e = r.json()
-    assert e["tokens_in_est"] > 0 and e["tokens_out_max"] == 2048
+    assert e["tokens_in_est"] > 0 and e["tokens_out_max"] == 3 * 2048  # three stages
     assert e["model"] == "gpt-4o-mini"
     expected = (
         Decimal(e["tokens_in_est"]) * Decimal("0.15")

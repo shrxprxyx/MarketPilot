@@ -1,6 +1,7 @@
 """Strategy generation is a background job now (FR-STR-08). These helpers queue one through
 the API, run it inline instead of in a Celery worker, and return what a user would see."""
 import asyncio
+import json
 import threading
 from dataclasses import dataclass
 from typing import Any
@@ -12,6 +13,47 @@ from fastapi.testclient import TestClient
 import app.api.v1.strategies as strategies_api
 import app.db.engine as db_engine
 from app.strategy.runner import run_strategy_job
+
+# Valid output for the second and third stages. The calendar's channel is one every test plan
+# allows ("Email", or a plan that names no channel we publish on).
+TASKS = {
+    "tasks": [
+        {
+            "title": "Write the launch email",
+            "description": "Draft and schedule it.",
+            "priority": "p2",
+            "effort_hours": 3,
+            "suggested_role": "member",
+            "due_in_days": 5,
+            "depends_on": [],
+        }
+    ]
+}
+CALENDAR = {
+    "items": [
+        {
+            "day": 3,
+            "channel": "email",
+            "format": "newsletter",
+            "topic": "Launch week",
+            "target_keyword": "coffee",
+            "call_to_action": "Subscribe",
+            "funnel_stage": "awareness",
+        }
+    ]
+}
+
+
+def stage_reply(body: dict[str, Any], plan: dict[str, Any]) -> str:
+    """The model's answer to whichever of the three stages `body` asks for. A repair re-ask
+    keeps the original prompt in its messages, so the stage is still recognised."""
+    prompt = " ".join(m["content"] for m in body["messages"])
+    if "Write 8 to 20 concrete tasks" in prompt:
+        return json.dumps(TASKS)
+    if "Write a content calendar" in prompt:
+        return json.dumps(CALENDAR)
+    return json.dumps(plan)
+
 
 # Patching a module attribute is process-wide, so callers on several threads take turns.
 _QUEUE_PATCH = threading.Lock()

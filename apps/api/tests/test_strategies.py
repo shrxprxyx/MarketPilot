@@ -26,8 +26,9 @@ from app.db.rls import set_rls_context
 from app.main import app
 from app.models.membership import Membership
 from app.models.user import User
+from app.rag.chunking import CHARS_PER_TOKEN
 from app.rag.ingest import ingest_document
-from tests.strategy_helpers import Generated, generate, run_queued
+from tests.strategy_helpers import CALENDAR, TASKS, Generated, generate, run_queued, stage_reply
 
 client = TestClient(app, raise_server_exceptions=False)
 
@@ -205,7 +206,7 @@ def mock_model(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
 
     async def fake_post(url: str, headers: dict[str, str], body: dict[str, Any]) -> Any:
         seen.append(body)
-        return _reply(json.dumps(PLAN), tin=1_000_000, tout=1_000_000)
+        return _reply(stage_reply(body, PLAN), tin=1_000_000, tout=1_000_000)
 
     monkeypatch.setattr(providers, "_post_json", fake_post)
     return seen
@@ -227,11 +228,13 @@ def test_generate_queues_a_job_then_stores_plan_sources_and_cost(
     assert s["month"] == "2026-12" and s["version"] == 1 and s["status"] == "draft"
     assert s["plan"]["summary"] == PLAN["summary"]
     assert s["model_used"] == "gpt-4o-mini" and s["provider"] == "openai"
-    assert (s["tokens_in"], s["tokens_out"]) == (1_000_000, 1_000_000)
-    assert Decimal(s["cost_usd"]) == Decimal("0.75")  # 0.15 in + 0.60 out per 1M tokens
+    # The stored tokens and cost are the whole run: three calls of 1M tokens each way.
+    assert len(mock_model) == 3
+    assert (s["tokens_in"], s["tokens_out"]) == (3_000_000, 3_000_000)
+    assert Decimal(s["cost_usd"]) == Decimal("2.25")  # 3 x (0.15 in + 0.60 out per 1M tokens)
     assert s["sources"] and s["sources"][0]["document_title"] == "Coffee page"
     assert "espresso" in s["sources"][0]["excerpt"]
-    assert asyncio.run(_usage_rows(tenant_id, ready_client)) >= 1
+    assert asyncio.run(_usage_rows(tenant_id, ready_client)) >= 3  # a usage row per call
     detail = client.get(f"/api/v1/strategies/{s['id']}", headers=_auth(admin_token))
     assert detail.status_code == 200 and detail.json()["id"] == s["id"]
 
@@ -278,7 +281,7 @@ def test_progress_rises_through_the_stages_and_ends_succeeded(
         mp.undo()
     assert g.ok, g.error
     percents = [p for p, _ in seen]
-    assert percents == sorted(percents) and {5, 40, 100} <= set(percents)
+    assert percents == sorted(percents) and {5, 40, 70, 95, 100} <= set(percents)
     assert seen[-1] == (100, "succeeded")
 
 
@@ -286,7 +289,7 @@ def test_prompt_contains_brand_profile_goals_and_delimited_chunks(
     admin_token: str, ready_client: str, mock_model: list[dict[str, Any]]
 ) -> None:
     assert _generate(admin_token, ready_client, "2027-01").ok
-    messages = mock_model[-1]["messages"]
+    messages = mock_model[0]["messages"]  # the first stage writes the plan from these inputs
     assert messages[0]["role"] == "system"
     prompt = "\n".join(m["content"] for m in messages)
     assert "Warm and cheeky" in prompt and "Grow subscriptions" in prompt
@@ -437,7 +440,7 @@ def test_cancelling_during_the_model_call_stores_no_strategy_but_keeps_the_usage
             client.delete, f"/api/v1/jobs/{job_id}", headers=_auth(admin_token)
         )
         assert r.status_code < 300, r.text
-        return _reply(json.dumps(PLAN))
+        return _reply(stage_reply(body, PLAN))
 
     monkeypatch.setattr(providers, "_post_json", cancel_midway)
     run_queued(queued)
@@ -445,6 +448,159 @@ def test_cancelling_during_the_model_call_stores_no_strategy_but_keeps_the_usage
     assert job["status"] == "cancelled"
     assert _versions(admin_token, ready_client, "2028-03") == []
     assert asyncio.run(_usage_rows(tenant_id, ready_client)) == before + 1  # the paid call stays
+
+
+# ---------- tasks and calendar: the second and third stages ----------
+
+
+async def _plan_rows(tenant_id: UUID, table: str, **by: str) -> list[Any]:
+    """Rows of strategy_tasks or calendar_items for a strategy_id or client_id, in order."""
+    (column, value), = by.items()
+    async with db_engine.AsyncSessionLocal() as session:
+        await set_rls_context(session, tenant_id=tenant_id)
+        result = await session.execute(
+            text(f"SELECT * FROM {table} WHERE {column} = CAST(:v AS uuid) ORDER BY position"),
+            {"v": value},
+        )
+        return list(result.mappings().all())
+
+
+def _conversation(body: dict[str, Any]) -> str:
+    return " ".join(m["content"] for m in body["messages"])
+
+
+def _stage_of(body: dict[str, Any]) -> str:
+    prompt = _conversation(body)
+    if "Write 8 to 20 concrete tasks" in prompt:
+        return "tasks"
+    return "calendar" if "Write a content calendar" in prompt else "plan"
+
+
+def test_a_strategy_comes_with_its_tasks_and_calendar_and_each_version_keeps_its_own(
+    admin_token: str, ready_client: str, tenant_id: UUID, mock_model: list[dict[str, Any]]
+) -> None:
+    first = _strategy(_generate(admin_token, ready_client, "2028-05"))
+    tasks = asyncio.run(_plan_rows(tenant_id, "strategy_tasks", strategy_id=first["id"]))
+    items = asyncio.run(_plan_rows(tenant_id, "calendar_items", strategy_id=first["id"]))
+    assert [t["title"] for t in tasks] == [TASKS["tasks"][0]["title"]]
+    assert str(tasks[0]["due_date"]) == "2028-05-06"  # 5 days after the 1st
+    assert str(items[0]["publish_date"]) == "2028-05-03"  # day 3
+    assert items[0]["channel"] == "email" and items[0]["status"] == "planned"
+
+    second = _strategy(_generate(admin_token, ready_client, "2028-05"))
+    assert second["version"] == first["version"] + 1
+    again = asyncio.run(_plan_rows(tenant_id, "strategy_tasks", strategy_id=first["id"]))
+    assert [t["id"] for t in again] == [t["id"] for t in tasks]  # v1 untouched by v2
+    own = asyncio.run(_plan_rows(tenant_id, "strategy_tasks", strategy_id=second["id"]))
+    assert len(own) == 1 and own[0]["id"] != tasks[0]["id"]
+    assert len(asyncio.run(_plan_rows(tenant_id, "calendar_items", strategy_id=second["id"]))) == 1
+
+
+def test_each_stage_reads_the_plan_as_data_and_stays_within_the_estimate(
+    admin_token: str, ready_client: str, mock_model: list[dict[str, Any]]
+) -> None:
+    assert _generate(admin_token, ready_client, "2028-06").ok
+    plan_call, task_call, calendar_call = mock_model
+    prompts = ["\n".join(m["content"] for m in c["messages"]) for c in mock_model]
+    assert [_stage_of(c) for c in mock_model] == ["plan", "tasks", "calendar"]
+    # Stage 2 and 3 get the earlier output in delimited blocks, never loose in the prompt.
+    assert '<source id="plan"' in prompts[1] and '<source id="plan"' in prompts[2]
+    assert '<source id="tasks"' in prompts[2] and TASKS["tasks"][0]["title"] in prompts[2]
+    assert "Use only these channels: email" in prompts[2]
+    assert "Warm and cheeky" not in prompts[1] + prompts[2]  # the brand profile is stage 1's
+    # The pre-flight estimate assumes stage i reads at most the first prompt plus the earlier
+    # outputs at the route's cap.
+    cap_chars = 2048 * CHARS_PER_TOKEN
+    assert len(prompts[1]) <= len(prompts[0]) + cap_chars
+    assert len(prompts[2]) <= len(prompts[0]) + 2 * cap_chars
+    assert plan_call["temperature"] == task_call["temperature"] == calendar_call["temperature"]
+
+
+def test_a_task_depending_on_a_later_task_is_asked_again_with_the_reason(
+    admin_token: str, ready_client: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    bodies: list[dict[str, Any]] = []
+    forward = {"tasks": [{**TASKS["tasks"][0], "depends_on": [1]}, TASKS["tasks"][0]]}
+
+    async def fake_post(url: str, headers: dict[str, str], body: dict[str, Any]) -> Any:
+        bodies.append(body)
+        asked_again = any("did not match" in m["content"] for m in body["messages"])
+        if _stage_of(body) == "tasks" and not asked_again:
+            return _reply(json.dumps(forward))
+        return _reply(stage_reply(body, PLAN))
+
+    monkeypatch.setattr(providers, "_post_json", fake_post)
+    g = _generate(admin_token, ready_client, "2028-07")
+    assert g.ok, g.error
+    assert [_stage_of(b) for b in bodies] == ["plan", "tasks", "tasks", "calendar"]
+    assert "not an earlier task" in _conversation(bodies[2])  # the model is told why
+
+
+def test_a_calendar_channel_outside_the_plan_is_asked_again_with_the_reason(
+    admin_token: str, ready_client: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    bodies: list[dict[str, Any]] = []
+    wrong = {"items": [{**CALENDAR["items"][0], "channel": "instagram"}]}
+
+    async def fake_post(url: str, headers: dict[str, str], body: dict[str, Any]) -> Any:
+        bodies.append(body)
+        asked_again = any("did not match" in m["content"] for m in body["messages"])
+        if _stage_of(body) == "calendar" and not asked_again:
+            return _reply(json.dumps(wrong))
+        return _reply(stage_reply(body, PLAN))
+
+    monkeypatch.setattr(providers, "_post_json", fake_post)
+    g = _generate(admin_token, ready_client, "2028-08")
+    assert g.ok, g.error
+    assert "uses channel 'instagram'" in _conversation(bodies[-1])  # the model is told why
+
+
+@pytest.mark.parametrize("failing", ["tasks", "calendar"])
+def test_a_failure_in_a_later_stage_stores_no_strategy_tasks_or_calendar(
+    admin_token: str, routed: None, tenant_id: UUID, monkeypatch: pytest.MonkeyPatch, failing: str
+) -> None:
+    async def fake_post(url: str, headers: dict[str, str], body: dict[str, Any]) -> Any:
+        if _stage_of(body) == failing:
+            return _reply("this is not json")
+        return _reply(stage_reply(body, PLAN))
+
+    monkeypatch.setattr(providers, "_post_json", fake_post)
+    cid = _new_client(admin_token, name=f"Failing {failing} Co")
+    before = asyncio.run(_usage_rows(tenant_id, cid))
+    g = _generate(admin_token, cid, "2028-09")
+    assert g.job is not None and g.job["status"] == "failed", g.error
+    assert client.get(f"/api/v1/clients/{cid}/strategies", headers=_auth(admin_token)).json()[
+        "items"
+    ] == []
+    assert asyncio.run(_plan_rows(tenant_id, "strategy_tasks", client_id=cid)) == []
+    assert asyncio.run(_plan_rows(tenant_id, "calendar_items", client_id=cid)) == []
+    # The calls that were made, including the plan the user never gets, stay in the usage log.
+    assert asyncio.run(_usage_rows(tenant_id, cid)) > before
+
+
+def test_cancelling_between_stages_stops_the_run_and_keeps_only_the_calls_made(
+    admin_token: str, ready_client: str, tenant_id: UUID, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    job_id, queued = _queue_only(admin_token, ready_client, "2028-10")
+    before = asyncio.run(_usage_rows(tenant_id, ready_client))
+    stages: list[str] = []
+
+    async def cancel_in_stage_two(url: str, headers: dict[str, str], body: dict[str, Any]) -> Any:
+        stages.append(_stage_of(body))
+        if _stage_of(body) == "tasks":
+            r = await asyncio.to_thread(
+                client.delete, f"/api/v1/jobs/{job_id}", headers=_auth(admin_token)
+            )
+            assert r.status_code < 300, r.text
+        return _reply(stage_reply(body, PLAN))
+
+    monkeypatch.setattr(providers, "_post_json", cancel_in_stage_two)
+    run_queued(queued)
+    job = client.get(f"/api/v1/jobs/{job_id}", headers=_auth(admin_token)).json()
+    assert job["status"] == "cancelled"
+    assert stages == ["plan", "tasks"]  # the calendar was never asked for, so never paid for
+    assert _versions(admin_token, ready_client, "2028-10") == []
+    assert asyncio.run(_usage_rows(tenant_id, ready_client)) == before + 2
 
 
 # ---------- access control ----------
@@ -493,7 +649,7 @@ def test_invented_figures_are_flagged_as_warnings(
     plan = {**PLAN, "summary": "Revenue grew 63% to $88,000 last quarter."}
 
     async def fake_post(url: str, headers: dict[str, str], body: dict[str, Any]) -> Any:
-        return _reply(json.dumps(plan))
+        return _reply(stage_reply(body, plan))
 
     monkeypatch.setattr(providers, "_post_json", fake_post)
     made = _strategy(_generate(admin_token, ready_client, month="2027-01"))
@@ -532,7 +688,7 @@ def test_retry_with_the_same_key_returns_the_same_job_without_calling_the_model(
     assert first.post.status_code == again.post.status_code == 202, again.post.text
     assert again.post.json()["job_id"] == first.post.json()["job_id"]
     assert again.post.json()["strategy_id"] == _strategy(first)["id"]  # a finished job opens
-    assert len(mock_model) == 1
+    assert len(mock_model) == 3  # one run of three stages, not two
     assert _versions(admin_token, ready_client, "2027-03") == [1]
 
 
@@ -562,7 +718,7 @@ def test_a_key_reused_for_another_month_is_refused(
     assert _generate(admin_token, ready_client, "2027-05", key).ok
     r = _generate(admin_token, ready_client, "2027-06", key).post
     assert r.status_code == 422 and "Idempotency-Key" in r.json()["detail"]
-    assert len(mock_model) == 1
+    assert len(mock_model) == 3  # only the first request ran
 
 
 def test_keys_are_private_to_their_tenant(

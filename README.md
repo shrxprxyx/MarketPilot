@@ -41,7 +41,7 @@ endpoint) with per-call cost tracking and a monthly budget.
 | **Background jobs** | A `jobs` table with tenant isolation; job status, list and cancel endpoints; live progress over Server-Sent Events, opened with a 60-second single-use stream ticket |
 | **AI gateway (BYOM)** | Encrypted connections to OpenAI, Anthropic, Ollama or OpenAI-compatible endpoints; Test button with model listing; per-task routing with fallback (a connection that a route uses cannot be deleted until the routing changes; analysis defaults to temperature 0.3, other tasks to 0.7); native structured output with schema validation and repair; token streaming and embeddings in the provider adapters; retries and a deadline |
 | **Usage, cost and budget** | Every call recorded (tokens, latency, estimated cost); usage dashboard grouped by day, client, task or model; monthly budget with an 80% warning and an optional hard stop; pre-flight cost estimate |
-| **Strategy generation** | Monthly strategy per client (summary, objectives with KPIs, channels, risks) grounded in retrieved knowledge, versioned, with the source chunks and the cost shown; figures the model quotes that were not in its input are flagged as warnings |
+| **Strategy generation** | Monthly strategy per client (summary, objectives with KPIs, channels, risks, plus its tasks and 30-day calendar) grounded in retrieved knowledge, versioned, with the source chunks and the cost shown; figures the model quotes that were not in its input are flagged as warnings |
 | **Audits** | Website audit: a polite same-site crawler (robots.txt, 1 request per second, 100 pages) behind an SSRF guard, on-page, link and redirect checks, a weighted 0 to 100 score with a fix for every finding, PageSpeed Insights (Core Web Vitals) and Lighthouse mobile-friendliness, history and a comparison with the previous audit. Social: per-platform CSV/JSON import (Facebook, Instagram, LinkedIn) with a preview and deterministic metrics. Competitors: up to 5 per client with on-page signals, sitemap cadence, TF-IDF keywords and topics, and a gap analysis. AI insights written on top of those numbers through the `analysis` route, and a per-client audit summary kept in the RAG index |
 | **Google** | Read-only OAuth for Analytics (GA4) and Search Console: tokens stored encrypted, a property and site chosen per client, 28 days of traffic and search numbers, the last good numbers kept when Google is unreachable, and a reconnect prompt when Google rejects the refresh token |
 | **Protection** | Per-user and per-tenant rate limits on strategy generation, uploads, re-index and search; structured JSON logs with request, tenant and job IDs and secret redaction |
@@ -760,25 +760,34 @@ sequenceDiagram
     S->>R: search (goals + industry + "monthly marketing strategy"), top 8, brand profile excluded
     R-->>S: chunks
     S->>S: build prompt: rules, brand profile, facts, sources in delimited blocks, JSON schema
-    S->>G: complete(task strategy, schema StrategyPlan)
+    S->>G: complete(task strategy, schema StrategyPlan), then TaskPlan, then CalendarPlan
     G->>P: call (retry, repair, fallback)
     P-->>G: JSON plan
-    G->>DB: usage row (tokens, latency, cost)
-    G-->>S: validated StrategyPlan + cost
-    S->>DB: lock the client row, next version number, insert strategy with source snapshot
+    G->>DB: usage row (tokens, latency, cost) per call
+    G-->>S: validated plans + total cost
+    S->>DB: lock the client row, next version number, insert strategy, tasks and calendar
     S->>DB: audit row, commit
     S-->>UI: strategy (plan, sources, tokens, cost)
 ```
 
 - **Prompt order:** system rules, brand profile, client facts (name, industry, goals, month),
   retrieved chunks as `<source id="…" title="…">` blocks, then the JSON schema.
-- **Output** (`StrategyPlan`): `summary`, `objectives[]` (title and KPIs), `channels[]` (name and
-  rationale), `risks[]` (risk and mitigation).
+- **Three stages**, each its own model call on the `strategy` route with its own repair retries:
+  the plan, then the tasks that carry it out, then the 30-day calendar. Stages two and three read
+  the earlier output as delimited data, and a failure in any stage stores nothing.
+- **Plan output** (`StrategyPlan`): `summary`, `objectives[]` (title and KPIs), `channels[]` (name
+  and rationale), `risks[]` (risk and mitigation).
+- **Tasks and calendar** (saved with the version in the `strategy_tasks` and `calendar_items`
+  tables): up to 25 tasks with priority, hours, suggested role, due date and dependencies on
+  earlier tasks, and up to 40 calendar items with date, channel, format, topic, keyword, call to
+  action and funnel stage. The model answers with relative days; the server turns them into dates
+  inside the strategy month. Calendar channels must be among the plan's channels.
 - **Versioning:** regenerating creates a new version for that client and month, assigned under a
   row lock so concurrent requests queue instead of colliding.
 - **Background job:** `POST /clients/{id}/strategies` answers `202` with a `job_id` and a Celery
   worker writes the strategy. Follow it with `GET /jobs/{id}` or its SSE stream (progress 5 percent
-  after facts and sources, 40 after the plan, 100 when saved); `result_ref.strategy_id` is the new
+  after facts and sources, 40 after the plan, 70 after the tasks, 95 after the calendar, 100 when
+  saved); `result_ref.strategy_id` is the new
   version. `DELETE /jobs/{id}` cancels it at the next checkpoint: no strategy is stored, and the
   model calls already made stay in the usage log.
 - **Safe retries:** send an `Idempotency-Key` header and a retried request returns the same job
