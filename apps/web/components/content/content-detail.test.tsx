@@ -158,6 +158,84 @@ describe("the scores", () => {
   });
 });
 
+const suggested = (body = "Text", over = {}) =>
+  piece({
+    variations: [
+      {
+        id: "v1",
+        label: "A",
+        body,
+        meta: {
+          seo: {
+            score: 60,
+            checks: [],
+            titles: ["Cold brew at home: a short guide"],
+            meta_descriptions: ["Learn cold brew at home with a few simple steps."],
+            internal_links: [
+              { url: "https://x.com/beans", title: "Our [best] beans", reason: 'Shares "brew" with this piece.' },
+            ],
+            note: null,
+            ...over,
+          },
+        },
+        is_selected: true,
+        result_notes: null,
+      },
+    ],
+  });
+
+describe("the SEO suggestions", () => {
+  it("applies a title, a meta description or a link in one click", async () => {
+    query = { data: suggested("Steep it."), isLoading: false, isError: false };
+    update.mockResolvedValue({});
+    view();
+    const box = screen.getByRole("region", { name: "SEO suggestions" });
+    await userEvent.click(within(box).getByRole("button", { name: "Use this title" }));
+    expect(update).toHaveBeenLastCalledWith({ title: "Cold brew at home: a short guide" });
+    await userEvent.click(within(box).getByRole("button", { name: "Use this description" }));
+    expect(update).toHaveBeenLastCalledWith({
+      meta_description: "Learn cold brew at home with a few simple steps.",
+    });
+    await userEvent.click(within(box).getByRole("button", { name: "Insert link" }));
+    expect(update).toHaveBeenLastCalledWith({ body: "Steep it.\n\n[Our best beans](https://x.com/beans)" });
+    expect(toastSuccess).toHaveBeenCalledTimes(3);
+  });
+
+  it("leaves out a link the text already has", () => {
+    query = { data: suggested("See [beans](https://x.com/beans)."), isLoading: false, isError: false };
+    view();
+    expect(screen.queryByRole("button", { name: "Insert link" })).not.toBeInTheDocument();
+  });
+
+  it("shows why proposals are missing, and offers no buttons to someone who cannot edit", () => {
+    as("member", "someone-else");
+    query = {
+      data: suggested("Text", { note: "No model is set up.", titles: [] }),
+      isLoading: false,
+      isError: false,
+    };
+    view();
+    const box = screen.getByRole("region", { name: "SEO suggestions" });
+    expect(within(box).getByText("No model is set up.")).toBeInTheDocument();
+    expect(within(box).getByText(/can't edit this piece/)).toBeInTheDocument();
+    expect(within(box).queryByRole("button")).not.toBeInTheDocument();
+  });
+
+  it("is not shown when there is nothing to suggest", () => {
+    query = { data: suggested("Text", { titles: [], meta_descriptions: [], internal_links: [] }), isLoading: false, isError: false };
+    view();
+    expect(screen.queryByRole("region", { name: "SEO suggestions" })).not.toBeInTheDocument();
+  });
+
+  it("tells the person when applying one fails", async () => {
+    query = { data: suggested(), isLoading: false, isError: false };
+    update.mockRejectedValue(new ApiError(409, "Conflict", "A published piece cannot be edited."));
+    view();
+    await userEvent.click(screen.getByRole("button", { name: "Use this title" }));
+    expect(toastError).toHaveBeenCalledWith("A published piece cannot be edited.");
+  });
+});
+
 describe("the piece", () => {
   it("shows its title, kind, status, model, usage and cost", () => {
     view();

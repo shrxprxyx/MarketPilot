@@ -154,7 +154,12 @@ export function useGenerateContent(clientId: string, strategyId?: string) {
   return { ...mutation, progress, cancel };
 }
 
-export type ContentPatch = Partial<{ title: string; body: string; target_keyword: string }>;
+export type ContentPatch = Partial<{
+  title: string;
+  body: string;
+  target_keyword: string;
+  meta_description: string;
+}>;
 export type ContentAction = "submit" | "request-changes" | "approve" | "publish";
 
 /** What every change to a piece does afterwards: show the answer and refresh what depends on it. */

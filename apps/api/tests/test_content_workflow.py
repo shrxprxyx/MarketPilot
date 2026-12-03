@@ -744,3 +744,16 @@ class TestRescoringOnEdit:
         after = _patch(admin_token, piece, title="Coffee: a guide for new fans of the roast").json()
         assert len(calls) == asked
         assert after["seo_score"] != before
+
+    def test_a_meta_description_is_saved_with_the_text_and_scored(
+        self, admin_token: str, tenant_id: UUID, client_id: str, banned: None,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        calls = self._judge(monkeypatch)
+        piece = _make(tenant_id, client_id, None, kind="blog")
+        meta = "Learn how coffee is roasted and brewed, with simple steps for a great cup at home."
+        r = _patch(admin_token, piece, meta_description=meta)
+        saved = r.json()["variations"][0]["meta"]
+        assert r.status_code == 200 and saved["meta_description"] == meta
+        checks = {c["name"]: c["earned"] for c in saved["seo"]["checks"]}
+        assert checks["meta_description"] > 0 and calls == []  # the text did not change

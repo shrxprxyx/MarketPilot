@@ -36,6 +36,7 @@ class ContentPatch(BaseModel):
     title: str | None = Field(default=None, min_length=1, max_length=300)
     body: str | None = Field(default=None, min_length=1)  # the selected variation's text
     target_keyword: str | None = Field(default=None, min_length=1, max_length=120)
+    meta_description: str | None = Field(default=None, max_length=320)  # of the selected variation
 
 
 class SeoCheckOut(BaseModel):
@@ -109,9 +110,9 @@ async def _finish(
 async def update_content(
     content_id: UUID, body: ContentPatch, request: Request, current: USER, db: DB
 ) -> ContentDetailOut:
-    """Edit the title, the keyword or the text of the selected variation. Authors edit their own
-    drafts, managers any piece that is not published. Editing an approved piece sends it back to
-    review."""
+    """Edit the title, the keyword, the meta description or the text of the selected variation.
+    Authors edit their own drafts, managers any piece that is not published. Editing an approved
+    piece sends it back to review."""
     changes = body.model_dump(exclude_unset=True)
     if not changes:
         raise ProblemException(422, "Unprocessable Entity", "Send at least one field to change.")
@@ -122,6 +123,7 @@ async def update_content(
         db, current, piece,
         title=changes.get("title"), body=changes.get("body"),
         target_keyword=changes.get("target_keyword"),
+        meta_description=changes.get("meta_description"),
     )
     await _finish(db, request, current, piece, "edited", before, doc_id, fields=sorted(changes))
     # The edit is saved first: the voice judge is a model call and must not hold the lock.

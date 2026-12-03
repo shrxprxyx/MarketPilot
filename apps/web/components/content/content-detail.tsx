@@ -19,6 +19,7 @@ import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
 import { ScorePanel } from "@/components/content/score-panel";
+import { SeoSuggestions } from "@/components/content/seo-suggestions";
 import { downloadContent } from "@/lib/api/content-export";
 import { ApiError } from "@/lib/api/problem";
 import { useSession } from "@/lib/auth/session-store";
@@ -406,6 +407,8 @@ export function ContentDetailView({ contentId, onBack }: { contentId: string; on
       )}
 
       <ScorePanel piece={piece} />
+
+      <SeoSuggestions piece={piece} canEdit={canEdit} />
 
       <Editor key={formKey} piece={piece} canEdit={canEdit} />
 

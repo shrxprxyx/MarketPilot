@@ -99,6 +99,7 @@ async def edit(
     title: str | None,
     body: str | None,
     target_keyword: str | None,
+    meta_description: str | None = None,
 ) -> UUID | None:
     can_edit(piece, current)
     if title is not None:
@@ -107,6 +108,9 @@ async def edit(
         piece.target_keyword = target_keyword.strip()
     if body is not None:
         (await selected_variation(db, piece)).body = body.strip()
+    if meta_description is not None:
+        variation = await selected_variation(db, piece)
+        variation.meta = {**variation.meta, "meta_description": meta_description.strip()}
     return await _reopen(db, piece)
 
 
