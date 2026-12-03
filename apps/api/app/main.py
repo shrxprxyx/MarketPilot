@@ -24,6 +24,7 @@ from app.api.v1 import (
     ready,
     social,
     strategies,
+    strategy_items,
     tenant,
 )
 from app.config import settings
@@ -73,5 +74,6 @@ app.include_router(ai_routes.router, prefix="/api/v1")
 app.include_router(ai_usage.router, prefix="/api/v1")
 app.include_router(knowledge.router, prefix="/api/v1")
 app.include_router(strategies.router, prefix="/api/v1")
+app.include_router(strategy_items.router, prefix="/api/v1")
 app.include_router(tenant.router, prefix="/api/v1")
 app.include_router(jobs.router, prefix="/api/v1")
