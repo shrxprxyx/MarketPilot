@@ -19,9 +19,19 @@ from app.core.errors import ProblemException
 from app.core.request import client_ip
 from app.db.session import get_db
 from app.models.client import Client
+from app.models.membership import Membership
 from app.models.task import TASK_STATUSES, Task
+from app.models.user import User
 from app.tasks import service
-from app.tasks.schemas import TaskIn, TaskListOut, TaskOut, TaskPatch, TaskStatus
+from app.tasks.schemas import (
+    AssigneeListOut,
+    AssigneeOut,
+    TaskIn,
+    TaskListOut,
+    TaskOut,
+    TaskPatch,
+    TaskStatus,
+)
 
 router = APIRouter(prefix="/tasks", tags=["tasks"])
 
@@ -107,6 +117,21 @@ async def list_tasks(
     items = rows[:limit]
     next_cursor = _encode(items[-1]) if len(rows) > limit else None
     return TaskListOut(items=[_out(t) for t in items], next_cursor=next_cursor)
+
+
+@router.get("/assignees", response_model=AssigneeListOut)
+async def list_assignees(current: Annotated[CurrentUser, READER], db: DB) -> AssigneeListOut:
+    """Who a card can be given to, for the board's assignee filter and picker. The member list
+    is admin-only, but managers assign cards and every role sees who a card belongs to."""
+    rows = await db.execute(
+        select(User.id, User.email, Membership.role)
+        .join(Membership, Membership.user_id == User.id)
+        .where(Membership.tenant_id == current.tenant_id, Membership.status == "active")
+        .order_by(User.email)
+    )
+    return AssigneeListOut(
+        items=[AssigneeOut(user_id=u, email=e, role=r) for u, e, r in rows.all()]
+    )
 
 
 @router.post("", response_model=TaskOut, status_code=201)

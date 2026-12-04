@@ -32,6 +32,16 @@ class TaskOut(BaseModel):
     updated_at: datetime
 
 
+class AssigneeOut(BaseModel):
+    user_id: UUID
+    email: str
+    role: str
+
+
+class AssigneeListOut(BaseModel):
+    items: list[AssigneeOut]
+
+
 class TaskListOut(BaseModel):
     items: list[TaskOut]
     next_cursor: str | None

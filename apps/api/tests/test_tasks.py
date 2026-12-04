@@ -382,6 +382,21 @@ class TestListing:
         bad = client.get("/api/v1/tasks", params={"cursor": "nonsense"}, headers=_auth(admin_token))
         assert bad.status_code == 422
 
+    def test_every_role_sees_who_a_card_can_go_to_but_not_deactivated_members_or_other_tenants(
+        self,
+        admin_token: str,
+        member: tuple[str, UUID],
+        gone: tuple[str, UUID],
+        other_token: str,
+    ) -> None:
+        for token in (member[0], admin_token):
+            r = client.get("/api/v1/tasks/assignees", headers=_auth(token))
+            assert r.status_code == 200
+            emails = [row["email"] for row in r.json()["items"]]
+            assert "board-member@example.com" in emails
+            assert "board-gone@example.com" not in emails
+            assert "board-other@example.com" not in emails
+
     def test_a_member_can_read_the_board(self, member: tuple[str, UUID]) -> None:
         assert client.get("/api/v1/tasks", headers=_auth(member[0])).status_code == 200
 
