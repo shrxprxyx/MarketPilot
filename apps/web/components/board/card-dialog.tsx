@@ -60,7 +60,9 @@ export function CardDialog({
   const remove = useDeleteBoardTask();
   const [title, setTitle] = useState(task?.title ?? "");
   const [description, setDescription] = useState(task?.description ?? "");
-  const [clientId, setClientId] = useState(task?.client_id ?? filters.client_id ?? clients[0]?.id ?? "");
+  // The client list can arrive after the dialog opens, so "nothing chosen" means the first one.
+  const [chosenClient, setClientId] = useState(task?.client_id ?? filters.client_id ?? "");
+  const clientId = chosenClient || clients[0]?.id || "";
   const [priority, setPriority] = useState<Priority>(task?.priority ?? "p3");
   const [assignee, setAssignee] = useState(task?.assignee_id ?? "");
   const [due, setDue] = useState(task?.due_date ?? "");

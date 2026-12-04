@@ -1,6 +1,7 @@
 import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { Board } from "@/components/board/board";
+import { CardDialog } from "@/components/board/card-dialog";
 import { ApiError } from "@/lib/api/problem";
 import type { BoardTask } from "@/lib/queries/tasks";
 
@@ -52,10 +53,11 @@ vi.mock("sonner", () => ({ toast: { error: (...a: unknown[]) => toastError(...a)
 
 const mutate = vi.fn();
 const mutateAsync = vi.fn();
+const createAsync = vi.fn();
 vi.mock("@/lib/queries/tasks", async (orig) => ({
   ...(await orig<typeof import("@/lib/queries/tasks")>()),
   useUpdateBoardTask: () => ({ mutate, mutateAsync, isPending: false }),
-  useCreateBoardTask: () => ({ mutateAsync: vi.fn(), isPending: false }),
+  useCreateBoardTask: () => ({ mutateAsync: createAsync, isPending: false }),
   useDeleteBoardTask: () => ({ mutateAsync: vi.fn(), isPending: false }),
 }));
 
@@ -99,6 +101,7 @@ const drop = (id: string, over: string | null) =>
 beforeEach(() => {
   mutate.mockReset();
   mutateAsync.mockReset();
+  createAsync.mockReset();
   toastError.mockReset();
   draggables.length = 0;
   droppables.length = 0;
@@ -241,5 +244,19 @@ describe("opening a card", () => {
     await userEvent.click(screen.getByRole("button", { name: "Card a" }));
     await userEvent.click(screen.getByRole("button", { name: "Delete" }));
     expect(screen.getByRole("button", { name: "Confirm delete" })).toBeInTheDocument();
+  });
+});
+
+describe("a new card", () => {
+  it("goes to the first client even when the client list arrives after the dialog opened", async () => {
+    createAsync.mockResolvedValue({});
+    const open = (list: typeof clients) => (
+      <CardDialog task={null} canPlan clients={list} assignees={assignees} filters={{}} onClose={() => {}} />
+    );
+    const { rerender } = render(open([]));
+    rerender(open(clients));
+    await userEvent.type(screen.getByLabelText("Title"), "Fresh");
+    await userEvent.click(screen.getByRole("button", { name: "Add card" }));
+    expect(createAsync).toHaveBeenCalledWith(expect.objectContaining({ client_id: "c1", title: "Fresh" }));
   });
 });
