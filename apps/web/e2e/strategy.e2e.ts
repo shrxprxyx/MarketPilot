@@ -127,6 +127,17 @@ test("strategy runs on the tenant's own model with sources and cost", async ({ p
     await page.getByRole("tab", { name: "Strategy" }).click();
     await expect(page.getByRole("button", { name: `${month} · v2` })).toBeVisible();
 
+    // The version's tasks go to the board in one click, and a second click adds nothing.
+    await panel.getByRole("button", { name: "Push tasks to board" }).click();
+    await expect(panel.getByText("1 card added to the board.")).toBeVisible();
+    await panel.getByRole("button", { name: "Push tasks to board" }).click();
+    await expect(panel.getByText("Every task is already on the board.")).toBeVisible();
+    await panel.getByRole("link", { name: "Open the board" }).click();
+    await expect(page.getByRole("heading", { name: "Board" })).toBeVisible();
+    await expect(
+      page.getByRole("region", { name: /^To do/ }).getByText(STUB_TASKS.tasks[0].title),
+    ).toBeVisible();
+
     // 4. Usage recorded the calls under the strategy task.
     await page.goto("/usage");
     await expect(page.getByRole("rowheader", { name: "strategy" }).first()).toBeVisible();
