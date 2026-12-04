@@ -24,10 +24,12 @@ from app.api.v1 import (
     knowledge,
     me,
     members,
+    notifications,
     ready,
     social,
     strategies,
     strategy_items,
+    task_comments,
     tasks,
     tenant,
 )
@@ -80,6 +82,8 @@ app.include_router(knowledge.router, prefix="/api/v1")
 app.include_router(strategies.router, prefix="/api/v1")
 app.include_router(strategy_items.router, prefix="/api/v1")
 app.include_router(tasks.router, prefix="/api/v1")
+app.include_router(task_comments.router, prefix="/api/v1")
+app.include_router(notifications.router, prefix="/api/v1")
 app.include_router(content.router, prefix="/api/v1")
 app.include_router(content_workflow.router, prefix="/api/v1")
 app.include_router(content_variations.router, prefix="/api/v1")

@@ -83,11 +83,11 @@ async def on_assigned(db: AsyncSession, task: Task, *, assigned_by: UUID) -> Non
     )
 
 
-async def on_comment(
+async def on_mentions(
     db: AsyncSession, task: Task, *, author_id: UUID, body: str, mentions: list[UUID]
-) -> None:
-    """Mentioned users hear about it as a mention. The assignee hears about the comment only if
-    no mention already told them, so nobody gets two notices for one comment."""
+) -> set[UUID]:
+    """Tell each mentioned user, never the author. Returns everyone who was told, the author
+    included, so a caller can leave them out of any further notice."""
     who = await _email(db, author_id)
     title = _clip(task.title, 120)
     told: set[UUID] = {author_id}
@@ -103,12 +103,22 @@ async def on_comment(
             body=f"{who} mentioned you on “{title}”: {_clip(body, 200)}",
             task_id=task.id,
         )
+    return told
+
+
+async def on_comment(
+    db: AsyncSession, task: Task, *, author_id: UUID, body: str, mentions: list[UUID]
+) -> None:
+    """Mentioned users hear about it as a mention. The assignee hears about the comment only if
+    no mention already told them, so nobody gets two notices for one comment."""
+    told = await on_mentions(db, task, author_id=author_id, body=body, mentions=mentions)
     if task.assignee_id is not None and task.assignee_id not in told:
+        who = await _email(db, author_id)
         notify(
             db,
             tenant_id=task.tenant_id,
             user_id=task.assignee_id,
             kind="comment_on_my_task",
-            body=f"{who} commented on “{title}”: {_clip(body, 200)}",
+            body=f"{who} commented on “{_clip(task.title, 120)}”: {_clip(body, 200)}",
             task_id=task.id,
         )
