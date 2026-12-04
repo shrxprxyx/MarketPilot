@@ -31,6 +31,7 @@ from app.rag.queue import enqueue_ingest
 from app.strategy.approval import approve_strategy
 from app.strategy.queue import enqueue_strategy
 from app.strategy.runner import NO_ROUTE_HINT, STRATEGY_JOB
+from app.tasks.push import push_strategy_tasks
 
 logger = logging.getLogger(__name__)
 router = APIRouter(tags=["strategies"])
@@ -216,6 +217,40 @@ async def get_strategy(
     strategy_id: UUID, current: Annotated[CurrentUser, Depends(get_current_user)], db: DB
 ) -> Strategy:
     return await _strategy_or_404(db, current, strategy_id)
+
+
+class PushedOut(BaseModel):
+    created: int
+    skipped: int
+
+
+@router.post("/strategies/{strategy_id}/push-tasks", response_model=PushedOut)
+async def push_tasks(
+    strategy_id: UUID,
+    request: Request,
+    current: Annotated[CurrentUser, WRITER],
+    db: DB,
+) -> PushedOut:
+    """FR-STR-05: put the strategy's tasks on the board. Safe to repeat: tasks that already
+    have a card are skipped. A superseded version is history and is refused."""
+    strategy = await _strategy_or_404(db, current, strategy_id)
+    if strategy.status == "superseded":
+        raise ProblemException(
+            409, "Conflict", "This version was superseded. Push the current version instead."
+        )
+    pushed = await push_strategy_tasks(db, strategy, current.user.id)
+    log_audit(
+        db,
+        tenant_id=current.tenant_id,
+        actor_id=current.user.id,
+        action="strategy.tasks_pushed",
+        entity="strategy",
+        entity_id=strategy.id,
+        meta={"created": pushed.created, "skipped": pushed.skipped},
+        ip=client_ip(request),
+    )
+    await db.commit()
+    return PushedOut(created=pushed.created, skipped=pushed.skipped)
 
 
 @router.post("/strategies/{strategy_id}/approve", response_model=StrategyOut)
