@@ -9,7 +9,8 @@ Every function only adds rows to the caller's session; the caller commits, so a 
 only if the change that caused it does.
 """
 
-from uuid import UUID
+from datetime import UTC, datetime
+from uuid import UUID, uuid4
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -19,6 +20,7 @@ from app.models.membership import Membership
 from app.models.notification import Notification
 from app.models.task import Task
 from app.models.user import User
+from app.notifications import publish
 
 _BODY_MAX = 500
 
@@ -36,6 +38,8 @@ def notify(
     db: AsyncSession, *, tenant_id: UUID, user_id: UUID, kind: str, body: str, task_id: UUID | None
 ) -> Notification:
     row = Notification(
+        id=uuid4(),
+        created_at=datetime.now(UTC),
         tenant_id=tenant_id,
         user_id=user_id,
         type=kind,
@@ -43,6 +47,19 @@ def notify(
         task_id=task_id,
     )
     db.add(row)
+    publish.queue(
+        db.info,
+        tenant_id,
+        user_id,
+        {
+            "id": str(row.id),
+            "type": kind,
+            "body": row.body,
+            "task_id": str(task_id) if task_id else None,
+            "read_at": None,
+            "created_at": row.created_at.isoformat(),
+        },
+    )
     return row
 
 

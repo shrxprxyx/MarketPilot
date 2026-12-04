@@ -1,25 +1,34 @@
 """A user's own notifications (FR-COL-02). Row security keeps workspaces apart; every query
 here also filters on the signed-in user, so one person never sees or changes another's."""
 
+import asyncio
+import time
+from collections.abc import AsyncGenerator
 from datetime import UTC, datetime
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Query, Response
+from fastapi import APIRouter, Depends, Query, Request, Response
+from fastapi.responses import StreamingResponse
 from sqlalchemy import func, literal, select, tuple_, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.dependencies import CurrentUser, get_current_user
+from app.auth.stream_ticket import stream_identity
 from app.core.errors import ProblemException
 from app.core.pagination import decode_cursor, encode_cursor
+from app.core.redis import get_redis
 from app.db.session import get_db
 from app.models.notification import Notification
+from app.notifications.publish import channel
 from app.notifications.schemas import NotificationListOut, NotificationOut, UnreadCountOut
 
 router = APIRouter(prefix="/notifications", tags=["notifications"])
 
 DB = Annotated[AsyncSession, Depends(get_db)]
 READER = Depends(get_current_user)
+HEARTBEAT_SECONDS = 25
+MAX_STREAM_SECONDS = 30 * 60  # the browser reconnects on its own with a fresh ticket
 
 
 def _mine(current: CurrentUser) -> tuple[object, ...]:
@@ -56,6 +65,44 @@ async def list_notifications(
     next_cursor = encode_cursor(items[-1].created_at, items[-1].id) if len(rows) > limit else None
     return NotificationListOut(
         items=[NotificationOut.model_validate(n) for n in items], next_cursor=next_cursor
+    )
+
+
+@router.get("/stream")
+async def stream_notifications(
+    request: Request, db: DB, ticket: str | None = None
+) -> StreamingResponse:
+    """Server-Sent Events: each new notice for the signed-in user as it is written. Authorise
+    with `?ticket=` from POST /auth/stream-ticket. A comment line every 25 seconds keeps
+    proxies from closing an idle stream."""
+    user_id, tenant_id = await stream_identity(request, ticket, db)
+    pubsub = get_redis().pubsub()
+    await pubsub.subscribe(channel(tenant_id, user_id))
+    await db.rollback()  # nothing else needs this session while the stream is open
+
+    async def stream() -> AsyncGenerator[str, None]:
+        deadline = time.monotonic() + MAX_STREAM_SECONDS
+        try:
+            yield "retry: 3000\n\n"
+            while time.monotonic() < deadline:
+                msg = await pubsub.get_message(
+                    ignore_subscribe_messages=True, timeout=HEARTBEAT_SECONDS
+                )
+                if msg is None:
+                    yield ": ping\n\n"
+                    continue
+                data = msg["data"]
+                text = data if isinstance(data, str) else data.decode()
+                yield f"event: notification\ndata: {text}\n\n"
+        except asyncio.CancelledError:  # the client went away
+            raise
+        finally:
+            await pubsub.aclose()  # type: ignore[no-untyped-call]
+
+    return StreamingResponse(
+        stream(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache, no-transform", "X-Accel-Buffering": "no"},
     )
 
 

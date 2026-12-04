@@ -14,19 +14,16 @@ from sqlalchemy import select, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.dependencies import CurrentUser, get_current_user, require_role
-from app.auth.jwt import decode_access_token
-from app.auth.stream_ticket import redeem_ticket
+from app.auth.stream_ticket import stream_identity
 from app.core.audit import log_audit
 from app.core.errors import ProblemException
 from app.core.pagination import decode_cursor, encode_cursor
 from app.core.redis import get_redis
 from app.core.request import client_ip
-from app.db.rls import set_rls_context
 from app.db.session import get_db
 from app.jobs.progress import channel, snapshot
 from app.jobs.service import cancel_job
 from app.models.job import TERMINAL_STATUSES, Job
-from app.models.membership import Membership
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/jobs", tags=["jobs"])
@@ -121,38 +118,6 @@ async def cancel(
     return JobOut(**snapshot(job))
 
 
-async def _stream_identity(
-    request: Request, ticket: str | None, db: AsyncSession
-) -> tuple[UUID, UUID]:
-    """Who is opening the stream: a single-use ticket (browsers), or a bearer token (API
-    clients that can set headers). Returns (user_id, tenant_id) after the membership check."""
-    if ticket:
-        holder = await redeem_ticket(ticket)
-        if holder is None:
-            raise ProblemException(401, "Unauthorized", "Invalid, expired or used stream ticket.")
-        user_id, tenant_id = holder.user_id, holder.tenant_id
-    else:
-        header = request.headers.get("authorization", "")
-        payload = decode_access_token(header[7:]) if header.lower().startswith("bearer ") else None
-        if payload is None:
-            raise ProblemException(
-                401, "Unauthorized", "A stream ticket or bearer token is required."
-            )
-        user_id, tenant_id = UUID(payload["sub"]), UUID(payload["tenant_id"])
-
-    await set_rls_context(db, tenant_id=tenant_id, user_id=user_id)
-    active = await db.scalar(
-        select(Membership.id).where(
-            Membership.user_id == user_id,
-            Membership.tenant_id == tenant_id,
-            Membership.status == "active",
-        )
-    )
-    if active is None:
-        raise ProblemException(403, "Forbidden", "Not an active member of this tenant.")
-    return user_id, tenant_id
-
-
 def _sse(event: dict[str, Any]) -> str:
     return f"event: job\ndata: {json.dumps(event)}\n\n"
 
@@ -163,7 +128,7 @@ async def job_events(
 ) -> StreamingResponse:
     """Server-Sent Events for one job: the current state first, then every change until the
     job finishes. Authorise with `?ticket=` from POST /auth/stream-ticket."""
-    _, tenant_id = await _stream_identity(request, ticket, db)
+    _, tenant_id = await stream_identity(request, ticket, db)
     # Subscribe before reading the row so a change that lands in between is not lost.
     pubsub = get_redis().pubsub()
     await pubsub.subscribe(channel(tenant_id, job_id))
