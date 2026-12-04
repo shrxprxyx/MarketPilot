@@ -1,0 +1,132 @@
+"""DB-level tenant isolation for the Phase 5 tables (FR-TEN-05, SRS §11): tasks. Later parts
+of the phase add their tables to `_row`. Like the Phase 2 file, these run as the non-owner
+app_user with FORCE RLS, so only the database policy can be what refuses a row."""
+import uuid
+from collections.abc import AsyncGenerator, Callable
+from dataclasses import dataclass
+from typing import Any
+from uuid import UUID
+
+import pytest
+from sqlalchemy import text
+
+import app.db.base_imports  # noqa: F401  (registers every model so the relationships resolve)
+import app.db.engine as db_engine
+from app.db.base import Base
+from app.db.rls import set_rls_context
+from app.models.client import Client
+from app.models.task import Task
+from app.models.tenant import Tenant
+
+_SLUGS = ("iso-p5-alice-co", "iso-p5-bob-co")
+
+
+@dataclass
+class Parents:
+    tenant_id: UUID
+    client_id: UUID
+
+
+def _row(tenant_id: UUID, p: Parents) -> dict[str, Callable[[], Base]]:
+    """One row per table."""
+    return {
+        "tasks": lambda: Task(
+            tenant_id=tenant_id, client_id=p.client_id, title="Card", position=1.0
+        ),
+    }
+
+
+TABLES = list(_row(uuid.uuid4(), Parents(uuid.uuid4(), uuid.uuid4())))
+
+
+async def _cleanup() -> None:
+    async with db_engine.AsyncSessionLocal() as session:
+        await session.execute(text("DELETE FROM tenants WHERE slug = ANY(:s)"), {"s": list(_SLUGS)})
+        await session.commit()
+
+
+async def _seed(name: str, slug: str) -> tuple[Parents, dict[str, UUID]]:
+    async with db_engine.AsyncSessionLocal() as session:
+        tenant = Tenant(name=name, slug=slug)
+        session.add(tenant)
+        await session.flush()
+        await set_rls_context(session, tenant_id=tenant.id)
+        client = Client(tenant_id=tenant.id, name="C")
+        session.add(client)
+        await session.flush()
+        parents = Parents(tenant.id, client.id)
+        ids: dict[str, UUID] = {}
+        for table, make in _row(tenant.id, parents).items():
+            obj: Any = make()
+            session.add(obj)
+            await session.flush()
+            ids[table] = obj.id
+        await session.commit()
+        return parents, ids
+
+
+@dataclass
+class World:
+    alice: Parents
+    bob: Parents
+    alice_ids: dict[str, UUID]
+    bob_ids: dict[str, UUID]
+
+
+@pytest.fixture
+async def world() -> AsyncGenerator[World, None]:
+    await _cleanup()
+    alice, alice_ids = await _seed("Iso P5 Alice Co", _SLUGS[0])
+    bob, bob_ids = await _seed("Iso P5 Bob Co", _SLUGS[1])
+    yield World(alice, bob, alice_ids, bob_ids)
+    await _cleanup()
+
+
+async def _count(tenant_id: UUID | None, table: str, row_id: UUID) -> int:
+    async with db_engine.AsyncSessionLocal() as session:
+        if tenant_id is not None:
+            await set_rls_context(session, tenant_id=tenant_id)
+        result = await session.execute(
+            text(f"SELECT count(*) FROM {table} WHERE id = :id"), {"id": row_id}
+        )
+        return int(result.scalar_one())
+
+
+@pytest.mark.parametrize("table", TABLES)
+async def test_tenant_sees_own_row_but_not_the_others(world: World, table: str) -> None:
+    assert await _count(world.alice.tenant_id, table, world.alice_ids[table]) == 1
+    assert await _count(world.alice.tenant_id, table, world.bob_ids[table]) == 0
+    assert await _count(world.bob.tenant_id, table, world.alice_ids[table]) == 0
+
+
+@pytest.mark.parametrize("table", TABLES)
+async def test_no_tenant_context_sees_nothing(world: World, table: str) -> None:
+    assert await _count(None, table, world.alice_ids[table]) == 0
+    assert await _count(None, table, world.bob_ids[table]) == 0
+
+
+@pytest.mark.parametrize("table", TABLES)
+async def test_cross_tenant_insert_is_rejected(world: World, table: str) -> None:
+    # Alice's context, Bob's tenant_id and Bob's own parent rows: only RLS can refuse it.
+    rogue: Any = _row(world.bob.tenant_id, world.bob)[table]()
+    async with db_engine.AsyncSessionLocal() as session:
+        await set_rls_context(session, tenant_id=world.alice.tenant_id)
+        session.add(rogue)
+        with pytest.raises(Exception, match="row-level security"):
+            await session.flush()
+        await session.rollback()
+
+
+@pytest.mark.parametrize("table", TABLES)
+async def test_cross_tenant_update_and_delete_touch_nothing(world: World, table: str) -> None:
+    target = world.bob_ids[table]
+    async with db_engine.AsyncSessionLocal() as session:
+        await set_rls_context(session, tenant_id=world.alice.tenant_id)
+        updated = await session.execute(
+            text(f"UPDATE {table} SET updated_at = now() WHERE id = :id"), {"id": target}
+        )
+        deleted = await session.execute(text(f"DELETE FROM {table} WHERE id = :id"), {"id": target})
+        assert updated.rowcount == 0  # type: ignore[attr-defined]
+        assert deleted.rowcount == 0  # type: ignore[attr-defined]
+        await session.commit()
+    assert await _count(world.bob.tenant_id, table, target) == 1  # Bob's row survived

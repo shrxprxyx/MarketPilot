@@ -43,3 +43,10 @@ class StrategyTask(UUIDMixin, TimestampMixin, Base):
     depends_on: Mapped[list[Any]] = mapped_column(
         JSONB, server_default=text("'[]'::jsonb"), nullable=False
     )
+    # FR-STR-05: the board card made from this task, once it was pushed. `use_alter` because
+    # tasks.strategy_task_id points back here.
+    task_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("tasks.id", ondelete="SET NULL", use_alter=True, name="fk_strategy_tasks_task"),
+        nullable=True,
+    )
