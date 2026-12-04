@@ -3,6 +3,7 @@
 import { Menu } from "lucide-react";
 import { useState } from "react";
 import { AgencySwitcher } from "@/components/shell/agency-switcher";
+import { NotificationBell } from "@/components/notifications/bell";
 import { Breadcrumb } from "@/components/shell/breadcrumb";
 import { Sidebar } from "@/components/shell/sidebar";
 import { UserMenu } from "@/components/shell/user-menu";
@@ -28,6 +29,7 @@ export function Topbar() {
       </div>
       <div className="flex min-w-0 items-center gap-2 sm:gap-3 [&>*]:min-w-0">
         <AgencySwitcher />
+        <NotificationBell />
         <UserMenu />
       </div>
 

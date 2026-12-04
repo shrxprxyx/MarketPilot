@@ -108,7 +108,9 @@ export function BoardPage() {
   if (!role) return null;
   const canPlan = role === "admin" || role === "manager";
 
-  function setFilter(key: keyof BoardFilters, value: string) {
+  const cardId = params.get("card");
+
+  function setFilter(key: keyof BoardFilters | "card", value: string) {
     const next = new URLSearchParams(params.toString());
     if (value) next.set(key, value);
     else next.delete(key);
@@ -180,7 +182,11 @@ export function BoardPage() {
                   : "No cards yet."}
             </p>
           )}
+          {/* A new `?card=` (from a notification) remounts the board so that card opens. */}
           <Board
+            key={cardId ?? ""}
+            initialOpenId={cardId}
+            onCardClosed={() => cardId && setFilter("card", "")}
             tasks={tasks.data?.items ?? []}
             clients={clientList}
             assignees={people}

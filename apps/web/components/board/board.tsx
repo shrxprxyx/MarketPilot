@@ -64,15 +64,22 @@ export function Board({
   assignees,
   filters,
   canPlan,
+  initialOpenId = null,
+  onCardClosed,
 }: {
   tasks: BoardTask[];
   clients: Client[];
   assignees: Assignee[];
   filters: BoardFilters;
   canPlan: boolean;
+  /** A card to open straight away, from a notification link. */
+  initialOpenId?: string | null;
+  onCardClosed?: () => void;
 }) {
   const update = useUpdateBoardTask(filters);
-  const [open, setOpen] = useState<BoardTask | null>(null);
+  const [open, setOpen] = useState<BoardTask | null>(
+    () => tasks.find((t) => t.id === initialOpenId) ?? null,
+  );
   const [dragging, setDragging] = useState<BoardTask | null>(null);
   // A small distance keeps a plain click on the card from starting a drag.
   const sensors = useSensors(
@@ -184,7 +191,10 @@ export function Board({
           clients={clients}
           assignees={assignees}
           filters={filters}
-          onClose={() => setOpen(null)}
+          onClose={() => {
+            setOpen(null);
+            onCardClosed?.();
+          }}
         />
       )}
     </>
