@@ -1,6 +1,7 @@
-"""DB-level tenant isolation for the Phase 5 tables (FR-TEN-05, SRS §11): tasks. Later parts
-of the phase add their tables to `_row`. Like the Phase 2 file, these run as the non-owner
-app_user with FORCE RLS, so only the database policy can be what refuses a row."""
+"""DB-level tenant isolation for the Phase 5 tables (FR-TEN-05, SRS §11): tasks,
+task_comments and notifications. Later parts of the phase add their tables to `_row`. Like the
+Phase 2 file, these run as the non-owner app_user with FORCE RLS, so only the database policy
+can be what refuses a row."""
 import uuid
 from collections.abc import AsyncGenerator, Callable
 from dataclasses import dataclass
@@ -15,16 +16,22 @@ import app.db.engine as db_engine
 from app.db.base import Base
 from app.db.rls import set_rls_context
 from app.models.client import Client
+from app.models.notification import Notification
 from app.models.task import Task
+from app.models.task_comment import TaskComment
 from app.models.tenant import Tenant
+from app.models.user import User
 
 _SLUGS = ("iso-p5-alice-co", "iso-p5-bob-co")
+_EMAILS = ("iso-p5-alice@example.com", "iso-p5-bob@example.com")
 
 
 @dataclass
 class Parents:
     tenant_id: UUID
     client_id: UUID
+    user_id: UUID
+    task_id: UUID
 
 
 def _row(tenant_id: UUID, p: Parents) -> dict[str, Callable[[], Base]]:
@@ -33,19 +40,30 @@ def _row(tenant_id: UUID, p: Parents) -> dict[str, Callable[[], Base]]:
         "tasks": lambda: Task(
             tenant_id=tenant_id, client_id=p.client_id, title="Card", position=1.0
         ),
+        "task_comments": lambda: TaskComment(
+            tenant_id=tenant_id, task_id=p.task_id, author_id=p.user_id, body="Hello"
+        ),
+        "notifications": lambda: Notification(
+            tenant_id=tenant_id,
+            user_id=p.user_id,
+            type="task_assigned",
+            body="Hi",
+            task_id=p.task_id,
+        ),
     }
 
 
-TABLES = list(_row(uuid.uuid4(), Parents(uuid.uuid4(), uuid.uuid4())))
+TABLES = list(_row(uuid.uuid4(), Parents(uuid.uuid4(), uuid.uuid4(), uuid.uuid4(), uuid.uuid4())))
 
 
 async def _cleanup() -> None:
     async with db_engine.AsyncSessionLocal() as session:
         await session.execute(text("DELETE FROM tenants WHERE slug = ANY(:s)"), {"s": list(_SLUGS)})
+        await session.execute(text("DELETE FROM users WHERE email = ANY(:e)"), {"e": list(_EMAILS)})
         await session.commit()
 
 
-async def _seed(name: str, slug: str) -> tuple[Parents, dict[str, UUID]]:
+async def _seed(name: str, slug: str, email: str) -> tuple[Parents, dict[str, UUID]]:
     async with db_engine.AsyncSessionLocal() as session:
         tenant = Tenant(name=name, slug=slug)
         session.add(tenant)
@@ -54,7 +72,12 @@ async def _seed(name: str, slug: str) -> tuple[Parents, dict[str, UUID]]:
         client = Client(tenant_id=tenant.id, name="C")
         session.add(client)
         await session.flush()
-        parents = Parents(tenant.id, client.id)
+        user = User(email=email, hashed_password="x")
+        session.add(user)
+        card = Task(tenant_id=tenant.id, client_id=client.id, title="Parent", position=1.0)
+        session.add(card)
+        await session.flush()
+        parents = Parents(tenant.id, client.id, user.id, card.id)
         ids: dict[str, UUID] = {}
         for table, make in _row(tenant.id, parents).items():
             obj: Any = make()
@@ -76,8 +99,8 @@ class World:
 @pytest.fixture
 async def world() -> AsyncGenerator[World, None]:
     await _cleanup()
-    alice, alice_ids = await _seed("Iso P5 Alice Co", _SLUGS[0])
-    bob, bob_ids = await _seed("Iso P5 Bob Co", _SLUGS[1])
+    alice, alice_ids = await _seed("Iso P5 Alice Co", _SLUGS[0], _EMAILS[0])
+    bob, bob_ids = await _seed("Iso P5 Bob Co", _SLUGS[1], _EMAILS[1])
     yield World(alice, bob, alice_ids, bob_ids)
     await _cleanup()
 

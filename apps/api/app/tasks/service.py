@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.errors import ProblemException
 from app.models.membership import Membership
 from app.models.task import Task
+from app.notifications import service as notifications
 
 STEP = 1024.0  # distance between cards when a column is numbered, and at its ends
 GAP = 1e-6  # below this, midpoints stop being distinct enough: the column is renumbered
@@ -103,5 +104,5 @@ async def bottom_of(db: AsyncSession, tenant_id: UUID, status: str, moving: UUID
 async def after_assign(
     db: AsyncSession, task: Task, *, assigned_by: UUID, previous_assignee: UUID | None
 ) -> None:
-    """Called after a card was given to someone. Nothing happens yet: Part 2 fills it in with
-    the notification, so it does not have to edit the routes."""
+    """Called after a card was given to someone: tells the new assignee (Part 2)."""
+    await notifications.on_assigned(db, task, assigned_by=assigned_by)
