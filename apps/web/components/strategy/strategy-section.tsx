@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useState } from "react";
 import { Field, FormError } from "@/components/auth/auth-card";
 import { SpendBar } from "@/components/budget/spend-bar";
+import { PushTasks } from "@/components/strategy/push-tasks";
 import { StrategyCalendar } from "@/components/strategy/strategy-calendar";
 import { StrategyTasks } from "@/components/strategy/strategy-tasks";
 import { StrategyView } from "@/components/strategy/strategy-view";
@@ -218,6 +219,9 @@ export function StrategySection({ clientId }: { clientId: string }) {
               strategy={shown}
               estimatedMaxUsd={quote?.id === shown.id ? quote.max : undefined}
             />
+          )}
+          {shown && canWrite && shown.status !== "superseded" && (
+            <PushTasks strategyId={shown.id} />
           )}
           {shown && (
             <StrategyTasks

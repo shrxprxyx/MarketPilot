@@ -42,6 +42,10 @@ vi.mock("@/components/strategy/strategy-tasks", () => ({
   ),
 }));
 
+vi.mock("@/components/strategy/push-tasks", () => ({
+  PushTasks: (p: { strategyId: string }) => <div data-testid="push-tasks">{p.strategyId}</div>,
+}));
+
 vi.mock("@/components/strategy/strategy-calendar", () => ({
   StrategyCalendar: (p: { strategyId: string; month: string; canEdit: boolean }) => (
     <div data-testid="calendar">{`${p.strategyId} ${p.month} canEdit=${p.canEdit}`}</div>
@@ -476,6 +480,24 @@ describe("calendar of the shown version", () => {
     setList([strategy({ status: "superseded" })]);
     rerender(<StrategySection clientId="c1" />);
     expect(screen.getByTestId("calendar")).toHaveTextContent("canEdit=false");
+  });
+});
+
+describe("pushing the shown version's tasks to the board", () => {
+  it("offers it to a manager for the version in view", () => {
+    as("manager");
+    render(<StrategySection clientId="c1" />);
+    expect(screen.getByTestId("push-tasks")).toHaveTextContent("s1");
+  });
+
+  it("does not offer it to a member or on a superseded version", () => {
+    as("member");
+    const { rerender } = render(<StrategySection clientId="c1" />);
+    expect(screen.queryByTestId("push-tasks")).not.toBeInTheDocument();
+    as("manager");
+    setList([strategy({ status: "superseded" })]);
+    rerender(<StrategySection clientId="c1" />);
+    expect(screen.queryByTestId("push-tasks")).not.toBeInTheDocument();
   });
 });
 
