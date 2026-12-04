@@ -25,7 +25,7 @@ from app.notifications import publish
 _BODY_MAX = 500
 
 
-def _clip(text: str, limit: int) -> str:
+def clip(text: str, limit: int) -> str:
     return text if len(text) <= limit else text[: limit - 1] + "…"
 
 
@@ -43,7 +43,7 @@ def notify(
         tenant_id=tenant_id,
         user_id=user_id,
         type=kind,
-        body=_clip(body, _BODY_MAX),
+        body=clip(body, _BODY_MAX),
         task_id=task_id,
     )
     db.add(row)
@@ -95,7 +95,7 @@ async def on_assigned(db: AsyncSession, task: Task, *, assigned_by: UUID) -> Non
         tenant_id=task.tenant_id,
         user_id=task.assignee_id,
         kind="task_assigned",
-        body=f"{who} assigned you “{_clip(task.title, 120)}”.",
+        body=f"{who} assigned you “{clip(task.title, 120)}”.",
         task_id=task.id,
     )
 
@@ -106,7 +106,7 @@ async def on_mentions(
     """Tell each mentioned user, never the author. Returns everyone who was told, the author
     included, so a caller can leave them out of any further notice."""
     who = await _email(db, author_id)
-    title = _clip(task.title, 120)
+    title = clip(task.title, 120)
     told: set[UUID] = {author_id}
     for user_id in mentions:
         if user_id in told:
@@ -117,7 +117,7 @@ async def on_mentions(
             tenant_id=task.tenant_id,
             user_id=user_id,
             kind="mentioned",
-            body=f"{who} mentioned you on “{title}”: {_clip(body, 200)}",
+            body=f"{who} mentioned you on “{title}”: {clip(body, 200)}",
             task_id=task.id,
         )
     return told
@@ -136,6 +136,6 @@ async def on_comment(
             tenant_id=task.tenant_id,
             user_id=task.assignee_id,
             kind="comment_on_my_task",
-            body=f"{who} commented on “{_clip(task.title, 120)}”: {_clip(body, 200)}",
+            body=f"{who} commented on “{clip(task.title, 120)}”: {clip(body, 200)}",
             task_id=task.id,
         )

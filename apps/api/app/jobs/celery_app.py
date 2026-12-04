@@ -1,4 +1,5 @@
 from celery import Celery
+from celery.schedules import crontab
 
 from app.config import settings
 from app.db import base_imports  # noqa: F401 — register every ORM model so FKs resolve in the worker
@@ -12,6 +13,7 @@ celery_app = Celery(
         "app.jobs.audit_tasks",
         "app.jobs.strategy_tasks",
         "app.jobs.content_tasks",
+        "app.jobs.notification_tasks",
     ],
 )
 celery_app.conf.update(
@@ -21,6 +23,12 @@ celery_app.conf.update(
     task_acks_late=True,
     worker_prefetch_multiplier=1,
     timezone="UTC",
+    beat_schedule={
+        "due-notices": {
+            "task": "notifications.write_due_notices",
+            "schedule": crontab(hour=7, minute=0),  # 07:00 UTC, once a day
+        },
+    },
 )
 
 

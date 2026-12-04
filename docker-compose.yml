@@ -35,5 +35,20 @@ services:
       postgres: { condition: service_healthy }
       redis: { condition: service_healthy }
 
+  beat:
+    build:
+      context: ./apps/api
+      dockerfile: Dockerfile.worker
+    command: ["/venv/bin/celery", "-A", "app.jobs.celery_app", "beat", "--loglevel=info"]
+    env_file: .env
+    environment:
+      DATABASE_URL: postgresql+asyncpg://marketpilot:marketpilot@postgres:5432/marketpilot
+      DATABASE_URL_DIRECT: postgresql+psycopg://marketpilot:marketpilot@postgres:5432/marketpilot
+      REDIS_URL: redis://redis:6379/0
+    volumes:
+      - ./apps/api/app:/app/app
+    depends_on:
+      redis: { condition: service_healthy }
+
 volumes:
   pgdata:
