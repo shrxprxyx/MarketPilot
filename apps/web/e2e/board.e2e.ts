@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { expectNoViolations, registerAgency } from "./helpers";
+import { expectNoViolations, registerAgency, sql } from "./helpers";
 
 const column = (page: Page, name: string) => page.getByRole("region", { name: new RegExp(`^${name}`) });
 
@@ -111,4 +111,37 @@ test("the board fits a phone: the page does not scroll sideways, the columns do"
     () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
   );
   expect(overflow).toBeLessThanOrEqual(0);
+});
+
+test("the bell shows what is unread and leads to the card", async ({ page }) => {
+  const { email } = await registerAgency(page, "bell");
+  await page.goto("/clients");
+  await page.getByRole("button", { name: "New client" }).click();
+  await page.getByLabel("Name").fill("Bell Co");
+  await page.getByRole("button", { name: "Create client" }).click();
+  await expect(page.getByRole("heading", { name: "Bell Co" })).toBeVisible();
+  await page.goto("/board");
+  await addCard(page, "Bell card");
+
+  // A notice from a teammate (there is only one user here, so it is written directly).
+  const task = sql("SELECT id FROM tasks WHERE title = 'Bell card' ORDER BY created_at DESC LIMIT 1");
+  sql(
+    `INSERT INTO notifications (id, tenant_id, user_id, type, body, task_id)
+     SELECT gen_random_uuid(), m.tenant_id, u.id, 'mentioned', 'Sam mentioned you on Bell card', '${task}'
+     FROM users u JOIN memberships m ON m.user_id = u.id WHERE u.email = '${email}'`,
+  );
+  await page.reload();
+  const bell = page.getByRole("button", { name: "Notifications, 1 unread" });
+  await expect(bell).toBeVisible();
+  await bell.click();
+  await expect(page.getByText("Sam mentioned you on Bell card")).toBeVisible();
+  await expectNoViolations(page, "the notification list");
+
+  // Following it opens that card on the board and marks the notice read.
+  await page.getByRole("link", { name: /Sam mentioned you on Bell card/ }).click();
+  await expect(page.getByRole("dialog")).toBeVisible();
+  await expect(page.getByLabel("Title")).toHaveValue("Bell card");
+  await page.getByRole("button", { name: "Cancel" }).click();
+  await expect(page).not.toHaveURL(/card=/);
+  await expect(page.getByRole("button", { name: "Notifications", exact: true })).toBeVisible();
 });
