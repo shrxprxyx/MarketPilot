@@ -44,6 +44,9 @@ vi.mock("@dnd-kit/core", () => ({
   },
 }));
 
+// The conversation under a card has its own tests.
+vi.mock("@/components/board/comments", () => ({ Comments: () => null }));
+
 const toastError = vi.fn();
 vi.mock("sonner", () => ({ toast: { error: (...a: unknown[]) => toastError(...a) } }));
 

@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { FormError } from "@/components/auth/auth-card";
+import { Comments } from "@/components/board/comments";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -124,7 +125,7 @@ export function CardDialog({
   const readOnly = !!task && !canPlan;
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="sm:max-w-lg">
+      <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-lg">
         <DialogHeader>
           <DialogTitle>{!task ? "New card" : canPlan ? "Edit card" : "Card"}</DialogTitle>
           <DialogDescription>
@@ -254,6 +255,7 @@ export function CardDialog({
             </Button>
           </DialogFooter>
         </form>
+        {task && <Comments taskId={task.id} people={assignees} canModerate={canPlan} />}
       </DialogContent>
     </Dialog>
   );
