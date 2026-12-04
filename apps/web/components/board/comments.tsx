@@ -1,6 +1,6 @@
 "use client";
 
-import { useId, useRef, useState } from "react";
+import { useId, useLayoutEffect, useRef, useState } from "react";
 import { FormError } from "@/components/auth/auth-card";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
@@ -50,6 +50,8 @@ function Composer({
   const id = useId();
   const listId = `${id}-people`;
   const box = useRef<HTMLTextAreaElement>(null);
+  // Where the caret goes once the picked name is in the box; set after the render, not later.
+  const nextCaret = useRef<number | null>(null);
   const [text, setText] = useState(initial);
   const [caret, setCaret] = useState(initial.length);
   const [active, setActive] = useState(0);
@@ -68,6 +70,12 @@ function Composer({
   const open = token !== null && matches.length > 0;
   const current = Math.min(active, matches.length - 1);
 
+  useLayoutEffect(() => {
+    if (nextCaret.current === null) return;
+    box.current?.setSelectionRange(nextCaret.current, nextCaret.current);
+    nextCaret.current = null;
+  }, [text]);
+
   function pick(person: Assignee) {
     if (!token) return;
     const next = insertMention(text, token, caret, person.email);
@@ -75,7 +83,7 @@ function Composer({
     setCaret(next.caret);
     setPicked(new Map(picked).set(person.email, person.user_id));
     setActive(0);
-    requestAnimationFrame(() => box.current?.setSelectionRange(next.caret, next.caret));
+    nextCaret.current = next.caret;
   }
 
   function onKeyDown(e: React.KeyboardEvent) {
