@@ -75,6 +75,25 @@ test("cards move by dragging and by the status select, and the board keeps its o
   await page.getByLabel("Due date").fill("2020-01-01");
   await page.getByRole("button", { name: "Save card" }).click();
   await expect(page.getByText("Overdue · 2020-01-01")).toBeVisible();
+
+  // A card has a conversation: typing @ offers the team, and the comment is kept as text.
+  await column(page, "Doing").getByRole("button", { name: "Alpha", exact: true }).click();
+  const box = page.getByLabel("Add a comment");
+  await box.fill("<b>Looks good</b> @");
+  const people = page.getByRole("listbox", { name: "People to mention" });
+  await expect(people).toBeVisible();
+  await expectNoViolations(page, "the card dialog with the mention list open");
+  await page.keyboard.press("Enter");
+  await expect(box).toHaveValue(/@e2e-board-.+@.+ $/);
+  await page.getByRole("button", { name: "Post comment" }).click();
+  const thread = page.getByRole("dialog").getByRole("list").last();
+  await expect(thread.getByText("<b>Looks good</b>", { exact: false })).toBeVisible();
+  await expect(thread.locator("strong")).toHaveCount(1);
+  await expect(box).toHaveValue("");
+  await page.reload();
+  await column(page, "Doing").getByRole("button", { name: "Alpha", exact: true }).click();
+  await expect(page.getByRole("dialog").getByText("<b>Looks good</b>", { exact: false })).toBeVisible();
+  await expectNoViolations(page, "the card dialog with a comment");
 });
 
 test("the board fits a phone: the page does not scroll sideways, the columns do", async ({
