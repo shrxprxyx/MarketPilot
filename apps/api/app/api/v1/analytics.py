@@ -1,7 +1,7 @@
 """FR-COL-04: team performance for a period. Admins and managers see everyone; a member sees
 only their own row, so the page is not a leaderboard (Part 3)."""
 
-from datetime import UTC, date, datetime, time, timedelta
+from datetime import UTC, date, datetime
 from typing import Annotated
 from uuid import UUID
 
@@ -10,6 +10,7 @@ from sqlalchemy import case, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.analytics import metrics, progress
+from app.analytics.queries import completed_cards
 from app.analytics.schemas import (
     BurndownPointOut,
     ClientRowOut,
@@ -54,8 +55,6 @@ async def team_analytics(
         raise ProblemException(
             422, "Invalid period", f"A period is at most {MAX_PERIOD_DAYS} days."
         )
-    since = datetime.combine(start, time.min, tzinfo=UTC)
-    until = datetime.combine(end + timedelta(days=1), time.min, tzinfo=UTC)
 
     scope = []
     if client_id:
@@ -63,11 +62,7 @@ async def team_analytics(
     if current.role == "member":
         scope.append(Task.assignee_id == current.user.id)
 
-    done_rows = await db.execute(
-        select(Task.assignee_id, Task.client_id, Task.started_at, Task.completed_at, Task.due_date)
-        .where(Task.completed_at >= since, Task.completed_at < until, *scope)
-    )
-    done = [metrics.DoneCard(*row) for row in done_rows.all()]
+    done = await completed_cards(db, start, end, *scope)
     open_rows = await db.execute(
         select(Task.assignee_id, Task.client_id, Task.status, Task.effort_hours)
         .where(Task.status != "done", *scope)

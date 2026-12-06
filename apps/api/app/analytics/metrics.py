@@ -22,6 +22,7 @@ class DoneCard:
     started_at: datetime | None
     completed_at: datetime
     due_date: date | None
+    priority: str | None = None
 
 
 @dataclass(frozen=True)
