@@ -17,6 +17,7 @@ const SECTIONS: {
       { label: "Dashboard", href: "/", roles: ALL },
       { label: "Clients", href: "/clients", roles: ALL },
       { label: "Board", href: "/board", roles: ALL },
+      { label: "Analytics", href: "/analytics", roles: ALL },
       { label: "Team", href: "/team", roles: ["admin"] },
     ],
   },

@@ -4,8 +4,8 @@ const labels = (role: Parameters<typeof navFor>[0]) =>
   navFor(role).flatMap((s) => s.items.map((i) => i.label));
 
 describe("navFor", () => {
-  it("shows a member only Dashboard, Clients and Board", () => {
-    expect(labels("member")).toEqual(["Dashboard", "Clients", "Board"]);
+  it("shows a member only Dashboard, Clients, Board and Analytics", () => {
+    expect(labels("member")).toEqual(["Dashboard", "Clients", "Board", "Analytics"]);
   });
 
   it("omits the AI section entirely for a member", () => {
@@ -13,7 +13,14 @@ describe("navFor", () => {
   });
 
   it("adds AI models and Usage for a manager, but not Team", () => {
-    expect(labels("manager")).toEqual(["Dashboard", "Clients", "Board", "AI models", "Usage"]);
+    expect(labels("manager")).toEqual([
+      "Dashboard",
+      "Clients",
+      "Board",
+      "Analytics",
+      "AI models",
+      "Usage",
+    ]);
   });
 
   it("shows an admin everything", () => {
@@ -21,6 +28,7 @@ describe("navFor", () => {
       "Dashboard",
       "Clients",
       "Board",
+      "Analytics",
       "Team",
       "AI models",
       "Usage",
@@ -36,12 +44,12 @@ describe("navFor", () => {
 
   it("numbers items continuously across sections", () => {
     const numbers = navFor("admin").flatMap((s) => s.items.map((i) => i.number));
-    expect(numbers).toEqual(["01", "02", "03", "04", "05", "06", "07", "08"]);
+    expect(numbers).toEqual(["01", "02", "03", "04", "05", "06", "07", "08", "09"]);
   });
 
-  it("numbers a manager's items 01 to 05 with no gap", () => {
+  it("numbers a manager's items 01 to 06 with no gap", () => {
     const numbers = navFor("manager").flatMap((s) => s.items.map((i) => i.number));
-    expect(numbers).toEqual(["01", "02", "03", "04", "05"]);
+    expect(numbers).toEqual(["01", "02", "03", "04", "05", "06"]);
   });
 });
 
