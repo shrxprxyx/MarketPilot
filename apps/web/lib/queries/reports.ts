@@ -1,8 +1,9 @@
-import { useInfiniteQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { apiFetch } from "@/lib/api/client";
 import { newKey, waitForJob, type GenerationProgress } from "@/lib/api/job-wait";
 import { ApiError } from "@/lib/api/problem";
+import type { Snapshot } from "@/lib/reports-snapshot";
 
 /** The sections a report can hold, in the order the report shows them. */
 export const REPORT_SECTIONS = [
@@ -45,6 +46,19 @@ export function useReports(clientId: string) {
     },
     initialPageParam: null as string | null,
     getNextPageParam: (last) => last.next_cursor,
+  });
+}
+
+export type ReportDetail = ReportSummary & { data: Partial<Snapshot> };
+
+/** One report with its snapshot. A report still being built is asked for again until it is done. */
+export function useReport(reportId: string | null) {
+  return useQuery({
+    queryKey: ["report", reportId],
+    queryFn: () => apiFetch<ReportDetail>(`/reports/${reportId}`),
+    enabled: reportId !== null,
+    refetchInterval: (query) =>
+      query.state.data && ["queued", "building"].includes(query.state.data.status) ? 3000 : false,
   });
 }
 

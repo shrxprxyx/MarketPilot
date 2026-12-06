@@ -7,6 +7,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { ReportView } from "@/components/reports/report-view";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ApiError } from "@/lib/api/problem";
 import { useSession } from "@/lib/auth/session-store";
@@ -121,7 +122,11 @@ function NewReport({ clientId }: { clientId: string }) {
 
 const monthOf = (r: ReportSummary) => r.period_start.slice(0, 7);
 
-function Row({ report, canDelete, clientId }: { report: ReportSummary; canDelete: boolean; clientId: string }) {
+function Row({
+  report, canDelete, clientId, onOpen,
+}: {
+  report: ReportSummary; canDelete: boolean; clientId: string; onOpen: (id: string) => void;
+}) {
   const remove = useDeleteReport(clientId);
   const [confirming, setConfirming] = useState(false);
   return (
@@ -136,6 +141,11 @@ function Row({ report, canDelete, clientId }: { report: ReportSummary; canDelete
       <Badge variant={report.status === "failed" ? "destructive" : "outline"}>
         {STATUS_LABEL[report.status]}
       </Badge>
+      {report.status === "ready" && (
+        <Button variant="outline" className="h-9 px-3" aria-label={`Open the ${monthOf(report)} report`} onClick={() => onOpen(report.id)}>
+          Open
+        </Button>
+      )}
       {canDelete &&
         (confirming ? (
           <div className="flex items-center gap-2">
@@ -170,6 +180,9 @@ export function ReportsSection({ clientId }: { clientId: string }) {
   const reports = useReports(clientId);
   const canGenerate = role === "admin" || role === "manager";
   const items = reports.data?.pages.flatMap((p) => p.items) ?? [];
+  const [openId, setOpenId] = useState<string | null>(null);
+
+  if (openId) return <ReportView reportId={openId} onBack={() => setOpenId(null)} />;
 
   return (
     <div className="flex flex-col gap-10">
@@ -196,7 +209,7 @@ export function ReportsSection({ clientId }: { clientId: string }) {
           <>
             <ul>
               {items.map((r) => (
-                <Row key={r.id} report={r} canDelete={canGenerate} clientId={clientId} />
+                <Row key={r.id} report={r} canDelete={canGenerate} clientId={clientId} onOpen={setOpenId} />
               ))}
             </ul>
             {reports.hasNextPage && (

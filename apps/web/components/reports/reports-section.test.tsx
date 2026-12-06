@@ -8,6 +8,11 @@ import type { ReportSummary } from "@/lib/queries/reports";
 const mutateAsync = vi.fn();
 const cancel = vi.fn();
 const remove = vi.fn();
+vi.mock("@/components/reports/report-view", () => ({
+  ReportView: ({ reportId, onBack }: { reportId: string; onBack: () => void }) => (
+    <button onClick={onBack}>viewing {reportId}</button>
+  ),
+}));
 let generating = { isPending: false, progress: null as null | { progress: number; message: string } };
 let list: { data?: { pages: { items: ReportSummary[] }[] }; isLoading: boolean; isError: boolean; hasNextPage?: boolean };
 
@@ -86,6 +91,16 @@ describe("ReportsSection", () => {
     expect(screen.getByRole("status")).toHaveTextContent("Building audit (40%)");
     await userEvent.setup().click(screen.getByRole("button", { name: "Cancel" }));
     expect(cancel).toHaveBeenCalled();
+  });
+
+  it("opens a ready report, and offers Open for no other", async () => {
+    list.data = { pages: [{ items: [report({}), report({ id: "r2", status: "failed" })] }] };
+    render(<ReportsSection clientId="c1" />);
+    expect(screen.getAllByRole("button", { name: /^Open the/ })).toHaveLength(1);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Open the 2026-03 report" }));
+    await user.click(screen.getByRole("button", { name: "viewing r1" }));
+    expect(screen.getByRole("button", { name: "Generate report" })).toBeInTheDocument();
   });
 
   it("asks twice before deleting", async () => {
