@@ -10,6 +10,7 @@ from app.api.v1 import (
     ai_connections,
     ai_routes,
     ai_usage,
+    analytics,
     audit,
     audits,
     auth,
@@ -82,6 +83,7 @@ app.include_router(knowledge.router, prefix="/api/v1")
 app.include_router(strategies.router, prefix="/api/v1")
 app.include_router(strategy_items.router, prefix="/api/v1")
 app.include_router(tasks.router, prefix="/api/v1")
+app.include_router(analytics.router, prefix="/api/v1")
 app.include_router(task_comments.router, prefix="/api/v1")
 app.include_router(notifications.router, prefix="/api/v1")
 app.include_router(content.router, prefix="/api/v1")
