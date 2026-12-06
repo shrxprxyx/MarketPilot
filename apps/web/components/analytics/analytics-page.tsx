@@ -5,6 +5,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
+import { ProgressCard } from "@/components/analytics/progress-card";
 import {
   hours,
   percent,
@@ -60,6 +61,7 @@ export function AnalyticsPage() {
   const [preset, setPreset] = useState<PeriodPreset>("this-month");
   const [custom, setCustom] = useState<Period>(presetPeriod("last-90", new Date()));
   const [clientId, setClientId] = useState("");
+  const [month, setMonth] = useState(() => new Date().toISOString().slice(0, 7));
   const clients = useClients(100);
 
   const problem = preset === "custom" ? periodProblem(custom) : null;
@@ -220,6 +222,30 @@ export function AnalyticsPage() {
               )}
             </section>
           )}
+
+          <section aria-labelledby="progress-heading" className="flex flex-col gap-3">
+            <div className="flex flex-wrap items-end justify-between gap-4">
+              <h2 id="progress-heading" className="font-heading text-xl font-semibold">
+                Strategy progress
+              </h2>
+              <div className="flex flex-col gap-1.5">
+                <Label htmlFor="progress-month">Month</Label>
+                <Input
+                  id="progress-month"
+                  type="month"
+                  value={month}
+                  onChange={(e) => setMonth(e.target.value)}
+                />
+              </div>
+            </div>
+            {clientId ? (
+              <ProgressCard clientId={clientId} month={month} />
+            ) : (
+              <p className="border-y py-6 text-sm text-muted-foreground">
+                Pick a client above to see how its strategy for this month is going.
+              </p>
+            )}
+          </section>
 
           <p className="text-xs text-muted-foreground">
             A card moved back out of Done loses its completion date, so earlier history is not

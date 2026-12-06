@@ -33,3 +33,34 @@ export function useTeamAnalytics(period: Period, clientId?: string) {
     queryFn: () => apiFetch<TeamAnalytics>(`/analytics/team?${params}`),
   });
 }
+
+export type BurndownPoint = {
+  day: string; // YYYY-MM-DD
+  remaining_cards: number;
+  remaining_hours: number;
+  ideal_cards: number;
+};
+
+export type Progress = {
+  client_id: string;
+  month: string;
+  strategy_id: string;
+  strategy_status: string;
+  cards: number;
+  by_status: Record<"todo" | "doing" | "review" | "done", number>;
+  completion_percent: number | null;
+  completion_hours_percent: number | null;
+  burndown: BurndownPoint[];
+};
+
+const MONTH = /^\d{4}-(0[1-9]|1[0-2])$/;
+
+/** A 404 means the client has no strategy with cards that month: an answer, not a failure. */
+export function useProgress(clientId: string, month: string) {
+  return useQuery({
+    queryKey: ["analytics", "progress", clientId, month],
+    queryFn: () => apiFetch<Progress>(`/analytics/progress?client_id=${clientId}&month=${month}`),
+    enabled: Boolean(clientId) && MONTH.test(month),
+    retry: false,
+  });
+}

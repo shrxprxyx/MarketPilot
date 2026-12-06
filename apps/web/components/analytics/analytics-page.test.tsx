@@ -13,6 +13,11 @@ vi.mock("@/lib/queries/analytics", () => ({
     return result;
   },
 }));
+vi.mock("@/components/analytics/progress-card", () => ({
+  ProgressCard: (p: { clientId: string; month: string }) => (
+    <div data-testid="progress" data-client={p.clientId} data-month={p.month} />
+  ),
+}));
 vi.mock("@/lib/queries/clients", () => ({
   useClients: () => ({ data: { items: [{ id: "c1", name: "Acme" }] } }),
 }));
@@ -69,6 +74,13 @@ describe("AnalyticsPage", () => {
     await user.selectOptions(screen.getByLabelText("Period"), "last-month");
     await user.selectOptions(screen.getByLabelText("Client"), "c1");
     expect(asked.at(-1)?.client).toBe("c1");
+  });
+
+  it("shows the progress card only once a client is picked", async () => {
+    render(<AnalyticsPage />);
+    expect(screen.queryByTestId("progress")).not.toBeInTheDocument();
+    await userEvent.setup().selectOptions(screen.getByLabelText("Client"), "c1");
+    expect(screen.getByTestId("progress")).toHaveAttribute("data-client", "c1");
   });
 
   it("explains a custom period that is too long instead of asking for it", async () => {
