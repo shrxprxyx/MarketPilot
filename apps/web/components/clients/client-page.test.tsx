@@ -42,6 +42,9 @@ vi.mock("next/navigation", () => ({ useSearchParams: () => new URLSearchParams(s
 vi.mock("@/components/analytics/analytics-section", () => ({
   AnalyticsSection: ({ clientId }: { clientId: string }) => <div>analytics-panel {clientId}</div>,
 }));
+vi.mock("@/components/reports/reports-section", () => ({
+  ReportsSection: ({ clientId }: { clientId: string }) => <div>reports-panel {clientId}</div>,
+}));
 vi.mock("@/components/strategy/strategy-section", () => ({
   StrategySection: ({ clientId }: { clientId: string }) => <div>strategy-panel {clientId}</div>,
 }));
@@ -108,6 +111,7 @@ describe("ClientPage", () => {
       "Social",
       "Competitors",
       "Analytics",
+      "Reports",
     ]);
     expect(screen.getByRole("tab", { name: "Overview" })).toHaveAttribute("aria-selected", "true");
     expect(screen.getByText("overview-panel Acme Pets")).toBeInTheDocument();

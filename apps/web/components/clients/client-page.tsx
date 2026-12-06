@@ -5,6 +5,7 @@ import { useSearchParams } from "next/navigation";
 import { AnalyticsSection } from "@/components/analytics/analytics-section";
 import { AuditsSection } from "@/components/audits/audits-section";
 import { CompetitorsSection } from "@/components/competitors/competitors-section";
+import { ReportsSection } from "@/components/reports/reports-section";
 import { SocialSection } from "@/components/social/social-section";
 import { BrandProfileForm } from "@/components/clients/brand-profile-form";
 import { ClientOverview } from "@/components/clients/client-overview";
@@ -19,7 +20,7 @@ import { useClient } from "@/lib/queries/clients";
 
 const TABS = [
   "overview", "brand", "knowledge", "strategy", "content", "audits", "social", "competitors",
-  "analytics",
+  "analytics", "reports",
 ];
 
 const BackLink = () => (
@@ -77,7 +78,7 @@ export function ClientPage({ id }: { id: string }) {
       {/* Keyed by the tab in the address, so following a link to another tab (such as the draft
           written from a calendar item) opens it; clicking tabs does not touch the address. */}
       <Tabs key={initialTab} defaultValue={initialTab}>
-        {/* Nine tabs do not fit a phone: the strip scrolls on its own instead of the page. */}
+        {/* Ten tabs do not fit a phone: the strip scrolls on its own instead of the page. */}
         <div className="max-w-full overflow-x-auto">
           <TabsList variant="line">
             <TabsTrigger value="overview">Overview</TabsTrigger>
@@ -89,6 +90,7 @@ export function ClientPage({ id }: { id: string }) {
             <TabsTrigger value="social">Social</TabsTrigger>
             <TabsTrigger value="competitors">Competitors</TabsTrigger>
             <TabsTrigger value="analytics">Analytics</TabsTrigger>
+            <TabsTrigger value="reports">Reports</TabsTrigger>
           </TabsList>
         </div>
         <TabsContent value="overview" className="pt-6">
@@ -118,6 +120,9 @@ export function ClientPage({ id }: { id: string }) {
         </TabsContent>
         <TabsContent value="analytics" className="pt-6">
           <AnalyticsSection clientId={client.id} />
+        </TabsContent>
+        <TabsContent value="reports" className="pt-6">
+          <ReportsSection clientId={client.id} />
         </TabsContent>
       </Tabs>
     </div>
