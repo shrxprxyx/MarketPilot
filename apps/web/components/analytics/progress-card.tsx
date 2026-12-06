@@ -103,7 +103,7 @@ export function ProgressCard({ clientId, month }: { clientId: string; month: str
         </p>
         <details className="mt-3 text-sm">
           <summary className="cursor-pointer">Show the numbers</summary>
-          <div className="mt-2 max-h-64 overflow-auto">
+          <div className="mt-2 max-h-64 overflow-auto" role="region" aria-label="Burndown numbers" tabIndex={0}>
             <table className="w-full border-collapse text-left tabular-nums">
               <caption className="sr-only">Cards remaining each day of {p.month}</caption>
               <thead>

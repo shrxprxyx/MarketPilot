@@ -153,7 +153,7 @@ export function AnalyticsPage() {
                 Nothing completed or open in this period.
               </p>
             ) : (
-              <div className="overflow-x-auto">
+              <div className="overflow-x-auto" role="region" aria-label="Team numbers" tabIndex={0}>
                 <table className="w-full min-w-[34rem] border-collapse">
                   <caption className="sr-only">Completed cards per person for the period</caption>
                   <thead>
@@ -196,7 +196,7 @@ export function AnalyticsPage() {
               {(team.data?.clients ?? []).length === 0 ? (
                 <p className="border-y py-6 text-sm text-muted-foreground">No client activity.</p>
               ) : (
-                <div className="overflow-x-auto">
+                <div className="overflow-x-auto" role="region" aria-label="Client numbers" tabIndex={0}>
                   <table className="w-full min-w-[24rem] border-collapse">
                     <caption className="sr-only">Completed and open cards per client</caption>
                     <thead>
