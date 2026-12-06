@@ -6,15 +6,23 @@ from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query
-from sqlalchemy import select
+from sqlalchemy import case, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.analytics import metrics
-from app.analytics.schemas import ClientRowOut, MemberRowOut, TeamAnalyticsOut, WorkloadOut
+from app.analytics import metrics, progress
+from app.analytics.schemas import (
+    BurndownPointOut,
+    ClientRowOut,
+    MemberRowOut,
+    ProgressOut,
+    TeamAnalyticsOut,
+    WorkloadOut,
+)
 from app.auth.dependencies import CurrentUser, get_current_user
 from app.core.errors import ProblemException
 from app.db.session import get_db
 from app.models.client import Client
+from app.models.strategy import Strategy
 from app.models.task import Task
 from app.models.user import User
 
@@ -105,3 +113,47 @@ async def team_analytics(
         ))
     clients.sort(key=lambda c: (-c.completed, c.name))
     return TeamAnalyticsOut(members=members, clients=clients, timezone="UTC")
+
+
+@router.get("/progress", response_model=ProgressOut)
+async def progress_analytics(
+    current: Annotated[CurrentUser, Depends(get_current_user)],
+    db: DB,
+    client_id: UUID,
+    month: Annotated[str, Query(pattern=r"^\d{4}-(0[1-9]|1[0-2])$")],
+) -> ProgressOut:
+    """FR-COL-05. The approved strategy for the month; a draft only if it has pushed cards."""
+    found = await db.execute(
+        select(Strategy)
+        .where(
+            Strategy.client_id == client_id,
+            Strategy.month == month,
+            Strategy.status.in_(("approved", "draft")),
+        )
+        .order_by(case((Strategy.status == "approved", 0), else_=1), Strategy.created_at.desc())
+    )
+    strategies = list(found.scalars())
+    strategy = next((s for s in strategies if s.status == "approved"), None)
+    cards: list[progress.StrategyCard] = []
+    if strategies:
+        rows = (await db.execute(
+            select(Task.strategy_id, Task.status, Task.effort_hours, Task.created_at,
+                   Task.completed_at)
+            .where(Task.strategy_id.in_([s.id for s in strategies]))
+        )).all()
+        if strategy is None:
+            with_cards = {r[0] for r in rows}
+            strategy = next((s for s in strategies if s.id in with_cards), None)
+        cards = [progress.StrategyCard(*r[1:]) for r in rows if strategy and r[0] == strategy.id]
+    if strategy is None:
+        raise ProblemException(404, "Not found", "No strategy with cards for that month.")
+    by_status = dict.fromkeys(("todo", "doing", "review", "done"), 0)
+    for card in cards:
+        by_status[card.status] += 1
+    done = progress.completion(cards)
+    return ProgressOut(
+        client_id=client_id, month=month, strategy_id=strategy.id,
+        strategy_status=strategy.status, cards=len(cards), by_status=by_status,
+        completion_percent=done.percent, completion_hours_percent=done.hours_percent,
+        burndown=[BurndownPointOut(**vars(p)) for p in progress.burndown(cards, month)],
+    )
