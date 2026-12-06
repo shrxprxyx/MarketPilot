@@ -80,9 +80,16 @@ def _metric(row: dict[str, Any]) -> int:
     return _count(row["metricValues"][0]["value"])
 
 
-async def ga4_metrics(token: str, property_id: str) -> dict[str, Any]:
-    """Sessions, users and key events, sessions by channel, and the top pages."""
-    ranges = [{"startDate": f"{DAYS}daysAgo", "endDate": "yesterday"}]
+async def ga4_metrics(
+    token: str, property_id: str, *, start: date | None = None, end: date | None = None
+) -> dict[str, Any]:
+    """Sessions, users and key events, sessions by channel, and the top pages. With no dates it
+    is the last 28 days; the monthly report passes the month it needs (decision D9)."""
+    ranges = [
+        {"startDate": start.isoformat(), "endDate": end.isoformat()}
+        if start and end
+        else {"startDate": f"{DAYS}daysAgo", "endDate": "yesterday"}
+    ]
     body = await _call("POST", DATA_URL.format(property=property_id), token, json={"requests": [
         {"dateRanges": ranges, "metrics": [
             {"name": "sessions"}, {"name": "totalUsers"}, {"name": "keyEvents"},
@@ -109,10 +116,19 @@ async def ga4_metrics(token: str, property_id: str) -> dict[str, Any]:
     }
 
 
-async def search_console_metrics(token: str, site: str, today: date) -> dict[str, Any]:
-    """Clicks, impressions, CTR and average position, with the top queries and pages."""
-    end = today - timedelta(days=GSC_DELAY_DAYS)
-    window = {"startDate": (end - timedelta(days=DAYS - 1)).isoformat(), "endDate": end.isoformat()}
+async def search_console_metrics(
+    token: str, site: str, today: date, *, start: date | None = None, end: date | None = None
+) -> dict[str, Any]:
+    """Clicks, impressions, CTR and average position, with the top queries and pages. With no
+    dates it is the last 28 days that Search Console has; the monthly report passes a month."""
+    if start and end:
+        window = {"startDate": start.isoformat(), "endDate": end.isoformat()}
+    else:
+        last = today - timedelta(days=GSC_DELAY_DAYS)
+        window = {
+            "startDate": (last - timedelta(days=DAYS - 1)).isoformat(),
+            "endDate": last.isoformat(),
+        }
     url = QUERY_URL.format(site=quote(site, safe=""))
 
     def row(r: dict[str, Any]) -> dict[str, Any]:
