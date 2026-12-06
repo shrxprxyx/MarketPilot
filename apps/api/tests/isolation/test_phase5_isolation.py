@@ -1,10 +1,11 @@
 """DB-level tenant isolation for the Phase 5 tables (FR-TEN-05, SRS §11): tasks,
-task_comments and notifications. Later parts of the phase add their tables to `_row`. Like the
-Phase 2 file, these run as the non-owner app_user with FORCE RLS, so only the database policy
-can be what refuses a row."""
+task_comments, notifications and reports. Later parts of the phase add their tables to `_row`.
+Like the Phase 2 file, these run as the non-owner app_user with FORCE RLS, so only the database
+policy can be what refuses a row."""
 import uuid
 from collections.abc import AsyncGenerator, Callable
 from dataclasses import dataclass
+from datetime import date
 from typing import Any
 from uuid import UUID
 
@@ -17,6 +18,7 @@ from app.db.base import Base
 from app.db.rls import set_rls_context
 from app.models.client import Client
 from app.models.notification import Notification
+from app.models.report import Report
 from app.models.task import Task
 from app.models.task_comment import TaskComment
 from app.models.tenant import Tenant
@@ -49,6 +51,13 @@ def _row(tenant_id: UUID, p: Parents) -> dict[str, Callable[[], Base]]:
             type="task_assigned",
             body="Hi",
             task_id=p.task_id,
+        ),
+        "reports": lambda: Report(
+            tenant_id=tenant_id,
+            client_id=p.client_id,
+            period_start=date(2026, 11, 1),
+            period_end=date(2026, 11, 30),
+            sections=["audit"],
         ),
     }
 
