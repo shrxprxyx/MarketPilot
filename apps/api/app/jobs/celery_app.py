@@ -14,6 +14,7 @@ celery_app = Celery(
         "app.jobs.strategy_tasks",
         "app.jobs.content_tasks",
         "app.jobs.notification_tasks",
+        "app.jobs.report_tasks",
     ],
 )
 celery_app.conf.update(
