@@ -27,6 +27,7 @@ from app.api.v1 import (
     members,
     notifications,
     ready,
+    reports,
     social,
     strategies,
     strategy_items,
@@ -84,6 +85,7 @@ app.include_router(strategies.router, prefix="/api/v1")
 app.include_router(strategy_items.router, prefix="/api/v1")
 app.include_router(tasks.router, prefix="/api/v1")
 app.include_router(analytics.router, prefix="/api/v1")
+app.include_router(reports.router, prefix="/api/v1")
 app.include_router(task_comments.router, prefix="/api/v1")
 app.include_router(notifications.router, prefix="/api/v1")
 app.include_router(content.router, prefix="/api/v1")
