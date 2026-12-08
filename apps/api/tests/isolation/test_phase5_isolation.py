@@ -162,3 +162,66 @@ async def test_cross_tenant_update_and_delete_touch_nothing(world: World, table:
         assert deleted.rowcount == 0  # type: ignore[attr-defined]
         await session.commit()
     assert await _count(world.bob.tenant_id, table, target) == 1  # Bob's row survived
+
+
+# --- Part 5: the report share-token branch (SELECT only, one row) ---------------------------------
+
+
+async def _set_share_hash(tenant_id: UUID, report_id: UUID, token_hash: str | None) -> None:
+    async with db_engine.AsyncSessionLocal() as session:
+        await set_rls_context(session, tenant_id=tenant_id)
+        await session.execute(
+            text("UPDATE reports SET share_token_hash = :h WHERE id = :id"),
+            {"h": token_hash, "id": report_id},
+        )
+        await session.commit()
+
+
+async def _count_by_token(token_hash: str | None, table: str, row_id: UUID) -> int:
+    async with db_engine.AsyncSessionLocal() as session:
+        await set_rls_context(session, report_token_hash=token_hash)
+        result = await session.execute(
+            text(f"SELECT count(*) FROM {table} WHERE id = :id"), {"id": row_id}
+        )
+        return int(result.scalar_one())
+
+
+async def test_share_token_reads_exactly_one_report(world: World) -> None:
+    alice_report, bob_report = world.alice_ids["reports"], world.bob_ids["reports"]
+    await _set_share_hash(world.alice.tenant_id, alice_report, "hash-alice")
+    await _set_share_hash(world.bob.tenant_id, bob_report, "hash-bob")
+    assert await _count_by_token("hash-alice", "reports", alice_report) == 1
+    assert await _count_by_token("hash-alice", "reports", bob_report) == 0
+    assert await _count_by_token("hash-bob", "reports", alice_report) == 0
+
+
+async def test_share_token_reads_nothing_else(world: World) -> None:
+    await _set_share_hash(world.alice.tenant_id, world.alice_ids["reports"], "hash-alice")
+    for table in ("tasks", "task_comments", "notifications"):
+        assert await _count_by_token("hash-alice", table, world.alice_ids[table]) == 0
+    assert await _count_by_token("hash-alice", "clients", world.alice.client_id) == 0
+
+
+async def test_no_link_or_empty_token_reads_nothing(world: World) -> None:
+    report = world.alice_ids["reports"]
+    assert await _count_by_token("", "reports", report) == 0  # a pooled connection leaves ''
+    assert await _count_by_token("anything", "reports", report) == 0  # report has no link yet
+    await _set_share_hash(world.alice.tenant_id, report, "hash-alice")
+    assert await _count_by_token("hash-alice", "reports", report) == 1
+    await _set_share_hash(world.alice.tenant_id, report, None)  # revoke
+    assert await _count_by_token("hash-alice", "reports", report) == 0
+
+
+async def test_share_token_cannot_write(world: World) -> None:
+    report = world.alice_ids["reports"]
+    await _set_share_hash(world.alice.tenant_id, report, "hash-alice")
+    async with db_engine.AsyncSessionLocal() as session:
+        await set_rls_context(session, report_token_hash="hash-alice")
+        updated = await session.execute(
+            text("UPDATE reports SET status = 'failed' WHERE id = :id"), {"id": report}
+        )
+        deleted = await session.execute(text("DELETE FROM reports WHERE id = :id"), {"id": report})
+        assert updated.rowcount == 0  # type: ignore[attr-defined]
+        assert deleted.rowcount == 0  # type: ignore[attr-defined]
+        await session.commit()
+    assert await _count(world.alice.tenant_id, "reports", report) == 1

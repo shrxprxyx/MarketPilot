@@ -10,6 +10,7 @@ async def set_rls_context(
     tenant_id: UUID | str | None = None,
     user_id: UUID | str | None = None,
     invite_token_hash: str | None = None,
+    report_token_hash: str | None = None,
 ) -> None:
     """Set the Postgres session variables RLS policies read, scoped to the current
     transaction (set_config(..., is_local=true) resets when the transaction ends).
@@ -21,7 +22,9 @@ async def set_rls_context(
     accept-invite (no tenant_id OR user_id is known yet — the invitee may not even
     have a user row), so its SELECT/DELETE policies add a third branch keyed on the
     exact token hash the caller already proved possession of. Every other
-    tenant-scoped table is keyed on tenant_id alone and gets no such escape hatch.
+    tenant-scoped table is keyed on tenant_id alone and gets no such escape hatch, except
+    `reports`: its SELECT-only policy `report_share_select` lets a public share link read the one
+    report whose token hash it holds, and nothing else (no write policy mentions the token).
 
     Policies MUST read these settings as
     `NULLIF(current_setting('app.tenant_id', true), '')::uuid`, never a bare
@@ -35,6 +38,7 @@ async def set_rls_context(
         "app.tenant_id": str(tenant_id) if tenant_id is not None else None,
         "app.user_id": str(user_id) if user_id is not None else None,
         "app.invite_token_hash": invite_token_hash,
+        "app.report_token_hash": report_token_hash,
     }
     chosen = [(name, value) for name, value in settings.items() if value is not None]
     if not chosen:
