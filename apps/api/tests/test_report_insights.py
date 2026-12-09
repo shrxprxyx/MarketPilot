@@ -118,3 +118,71 @@ def test_a_model_that_fails_still_gives_a_ready_report_with_a_warning(
     assert runner.INSIGHTS_UNAVAILABLE in report.data["warnings"]
     assert report.data["summary"]["sentences"]  # the deterministic summary is still there
     assert set(snapshot.SECTION_NAMES) >= set(report.data["sections"])
+
+
+# ---------- the PDF step (Part 5c) ----------
+
+
+def _set_tenant_footer(world: World, footer: str) -> None:
+    from sqlalchemy import text
+
+    import app.db.engine as db_engine
+
+    async def _go() -> None:
+        async with db_engine.AsyncSessionLocal() as s:
+            await s.execute(
+                text("UPDATE tenants SET report_footer = :f WHERE id = :id"),
+                {"f": footer, "id": world[0]},
+            )
+            await s.commit()
+
+    asyncio.run(_go())
+
+
+def test_the_job_stores_a_pdf_with_the_tenants_footer(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import io
+
+    from pypdf import PdfReader
+
+    monkeypatch.setattr(gateway, "complete", _fake_complete(gateway.NoRouteError("no route")))
+    _set_tenant_footer(world, "Footer for the report")
+    report_id, job_id = _make(world, ALL)
+    _run(world, job_id)
+    report, _ = _state(world, report_id, job_id)
+    assert report.status == "ready"
+    assert report.pdf_size is not None
+    # `pdf` is deferred: it is loaded only by a query that asks for it.
+    from sqlalchemy import select
+
+    import app.db.engine as db_engine
+    from app.db.rls import set_rls_context
+    from app.models.report import Report
+
+    async def _pdf() -> bytes | None:
+        async with db_engine.AsyncSessionLocal() as s:
+            await set_rls_context(s, tenant_id=world[0])
+            return await s.scalar(select(Report.pdf).where(Report.id == report_id))
+
+    data = asyncio.run(_pdf())
+    assert data is not None and data.startswith(b"%PDF") and len(data) == report.pdf_size
+    text = "\n".join(p.extract_text() for p in PdfReader(io.BytesIO(data)).pages)
+    assert "Footer for the report" in text
+    assert runner.INSIGHTS_UNAVAILABLE in text  # the PDF holds the final warnings
+
+
+def test_a_pdf_that_cannot_be_made_still_gives_a_ready_report_with_a_warning(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def boom(*args: Any) -> bytes:
+        raise RuntimeError("layout failed")
+
+    monkeypatch.setattr(gateway, "complete", _fake_complete(gateway.NoRouteError("no route")))
+    monkeypatch.setattr(runner, "build_pdf", boom)
+    report_id, job_id = _make(world, ALL)
+    _run(world, job_id)
+    report, job = _state(world, report_id, job_id)
+    assert (report.status, job.status) == ("ready", "succeeded")
+    assert report.pdf_size is None
+    assert runner.PDF_UNAVAILABLE in report.data["warnings"]

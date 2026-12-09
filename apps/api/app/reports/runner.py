@@ -3,6 +3,7 @@ job row so the page can follow it over SSE, stops at the next checkpoint when th
 cancelled, and stores the snapshot only when every section finished. A report that failed or
 was cancelled keeps no body, so nothing half-built is ever shown."""
 
+import asyncio
 import logging
 from datetime import UTC, datetime
 from typing import Any
@@ -16,7 +17,10 @@ from app.jobs.progress import is_cancelled, update_job
 from app.models.client import Client
 from app.models.job import Job
 from app.models.report import Report
+from app.models.tenant import Tenant
 from app.reports.insights import generate_report_insights
+from app.reports.logo import fetch_logo
+from app.reports.pdf import Branding, build_pdf
 from app.reports.sections import Period
 from app.reports.snapshot import build_snapshot
 
@@ -24,6 +28,7 @@ logger = logging.getLogger(__name__)
 
 REPORT_JOB = "report"
 INSIGHTS_UNAVAILABLE = "AI insights are unavailable, so this report shows the plain summary only."
+PDF_UNAVAILABLE = "The PDF could not be made for this report."
 
 
 class _Cancelled(Exception):
@@ -95,10 +100,28 @@ async def run_report_job(db: AsyncSession, tenant_id: UUID, job_id: UUID) -> Non
             await db.rollback()
             await set_rls_context(db, tenant_id=tenant_id)
             snapshot["warnings"].append(INSIGHTS_UNAVAILABLE)
+        await step(96, "Making the PDF")
+        tenant = (await db.execute(select(Tenant).where(Tenant.id == tenant_id))).scalar_one()
+        name, color, footer, logo_url = (
+            tenant.name, tenant.primary_color, tenant.report_footer, tenant.logo_url,
+        )
+        logo, logo_warning = await fetch_logo(logo_url)
+        if logo_warning:
+            snapshot["warnings"].append(logo_warning)
+        pdf = None
+        try:  # last, so it holds the final warnings; the PDF is an add-on like the insights
+            pdf = await asyncio.to_thread(
+                build_pdf, snapshot, insights, Branding(name, color, footer, logo)
+            )
+        except Exception:
+            logger.exception("Report PDF failed", extra={"report_id": str(report_id)})
+            snapshot["warnings"].append(PDF_UNAVAILABLE)
+        await set_rls_context(db, tenant_id=tenant_id)
         report = await db.scalar(select(Report).where(Report.id == report_id))
         if report is None:  # deleted while it was being built
             return
         report.data, report.insights, report.status = snapshot, insights, "ready"
+        report.pdf, report.pdf_size = pdf, len(pdf) if pdf else None
         await db.commit()
     except _Cancelled:
         await _close(db, tenant_id, report_id, "failed")  # the job row already says cancelled

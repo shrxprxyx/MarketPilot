@@ -13,6 +13,7 @@ from fastapi import APIRouter, Depends, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import select, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import undefer
 
 from app.auth.dependencies import CurrentUser, get_current_user, require_role
 from app.core.audit import log_audit
@@ -79,6 +80,7 @@ class ReportOut(BaseModel):
 class ReportDetailOut(ReportOut):
     data: dict[str, Any]
     insights: dict[str, Any] | None
+    pdf_size: int | None
 
 
 class ReportListOut(BaseModel):
@@ -217,6 +219,31 @@ async def get_report(
     report_id: UUID, current: Annotated[CurrentUser, READER], db: DB
 ) -> ReportDetailOut:
     return ReportDetailOut.model_validate(await _report_or_404(db, current, report_id))
+
+
+@router.get("/reports/{report_id}/pdf")
+async def download_report_pdf(
+    report_id: UUID, current: Annotated[CurrentUser, READER], db: DB
+) -> Response:
+    # The PDF is deferred (up to 5 MB), so only this route asks for it.
+    report = await db.scalar(
+        select(Report)
+        .options(undefer(Report.pdf))
+        .where(Report.id == report_id, Report.tenant_id == current.tenant_id)
+    )
+    if report is None:
+        raise ProblemException(404, "Not Found", "Report not found.")
+    if not report.pdf:
+        raise ProblemException(404, "Not Found", "This report has no PDF.")
+    return Response(
+        report.pdf,
+        media_type="application/pdf",
+        headers={
+            "Content-Disposition": f'attachment; filename="report-{report.period_start:%Y-%m}.pdf"',
+            "Cache-Control": "private, no-store",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
 
 
 @router.delete("/reports/{report_id}", status_code=204)

@@ -33,6 +33,7 @@ class FetchResult:
     chain: list[tuple[str, int]] = field(default_factory=list)  # (url, status) per redirect hop
     content_type: str | None = None
     body: str | None = None
+    data: bytes | None = None  # the raw bytes of a type asked for with `types` (an image)
     # timeout, network, blocked, too_large, redirect_loop, too_many_redirects
     error: str | None = None
     elapsed_ms: int = 0
@@ -84,9 +85,12 @@ class SafeFetcher:
         if slot > now:
             await asyncio.sleep(slot - now)
 
-    async def fetch(self, url: str, *, read_body: bool = True) -> FetchResult:
+    async def fetch(
+        self, url: str, *, read_body: bool = True, types: tuple[str, ...] | None = None
+    ) -> FetchResult:
         """GET `url`. With `read_body=False` only the status is wanted (link checking), so the
-        body is never downloaded."""
+        body is never downloaded. With `types` (such as image types) the body is read as raw
+        `data` when the response has one of them, and anything else is left unread."""
         result = FetchResult(url=url, final_url=url)
         started = time.monotonic()
         current = url
@@ -99,7 +103,8 @@ class SafeFetcher:
                     result.error = "blocked"
                     return result
                 await self._throttle(urlsplit(current).netloc.lower())
-                async with self._http.stream("GET", current) as resp:
+                accept = {"Accept": ", ".join(types)} if types else None
+                async with self._http.stream("GET", current, headers=accept) as resp:
                     result.final_url, result.status = current, resp.status_code
                     location = resp.headers.get("location")
                     if resp.is_redirect and location:
@@ -112,8 +117,8 @@ class SafeFetcher:
                         continue
                     ctype = resp.headers.get("content-type", "").split(";")[0].strip().lower()
                     result.content_type = ctype or None
-                    if read_body and ctype in TEXT_TYPES:
-                        await self._read(resp, result)
+                    if read_body and ctype in (types or TEXT_TYPES):
+                        await self._read(resp, result, as_text=types is None)
                     return result
             result.error = "too_many_redirects"
             return result
@@ -126,7 +131,7 @@ class SafeFetcher:
         finally:
             result.elapsed_ms = int((time.monotonic() - started) * 1000)
 
-    async def _read(self, resp: httpx.Response, result: FetchResult) -> None:
+    async def _read(self, resp: httpx.Response, result: FetchResult, *, as_text: bool) -> None:
         declared = resp.headers.get("content-length")
         if declared and declared.isdigit() and int(declared) > self._max_bytes:
             result.error = "too_large"
@@ -137,4 +142,7 @@ class SafeFetcher:
             if len(data) > self._max_bytes:
                 result.error = "too_large"
                 return
-        result.body = bytes(data).decode(resp.encoding or "utf-8", errors="replace")
+        if as_text:
+            result.body = bytes(data).decode(resp.encoding or "utf-8", errors="replace")
+        else:
+            result.data = bytes(data)
