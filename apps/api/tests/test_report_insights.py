@@ -14,6 +14,7 @@ from app.reports.insights import ReportInsightPlan, build_messages, facts_from
 from tests.test_report_runner import ALL, World, _make, _run, _state
 from tests.test_report_runner import world as world  # noqa: F401
 from tests.test_report_sections import _cleanup  # noqa: F401  (autouse: clears the seed)
+from tests.test_report_sections import world as seeded_world  # noqa: F401
 
 SNAPSHOT: dict[str, Any] = {
     "client": {"name": "Acme", "website": "https://acme.example"},

@@ -274,3 +274,54 @@ def test_another_tenant_cannot_read_list_create_or_delete(
     assert _create(other, cid).status_code == 404
     assert client.delete(f"/api/v1/reports/{report_id}", headers=_auth(other)).status_code == 404
     assert client.get(f"/api/v1/reports/{report_id}", headers=_auth(admin)).status_code == 200
+
+
+class TestPdfDownload:
+    """GET /reports/{id}/pdf (Part 5c). The PDF is made by the job; here a stored one is served."""
+
+    @staticmethod
+    def _store_pdf(tenant_id: UUID, report_id: str, data: bytes) -> None:
+        async def _go() -> None:
+            async with db_engine.AsyncSessionLocal() as s:
+                await set_rls_context(s, tenant_id=tenant_id, user_id=None)
+                await s.execute(
+                    text("UPDATE reports SET pdf = :p, pdf_size = :n WHERE id = :id"),
+                    {"p": data, "n": len(data), "id": report_id},
+                )
+                await s.commit()
+
+        asyncio.run(_go())
+
+    def test_a_report_without_a_pdf_is_404(self, admin: str, cid: str, queued: list[Any]) -> None:
+        report_id = _create(admin, cid).json()["report_id"]
+        r = client.get(f"/api/v1/reports/{report_id}/pdf", headers=_auth(admin))
+        assert r.status_code == 404
+        assert client.get(f"/api/v1/reports/{report_id}", headers=_auth(admin)).json()[
+            "pdf_size"
+        ] is None
+
+    def test_every_role_downloads_it_as_a_private_attachment(
+        self, admin: str, member: str, tenant_id: UUID, cid: str, queued: list[Any]
+    ) -> None:
+        report_id = _create(admin, cid).json()["report_id"]
+        self._store_pdf(tenant_id, report_id, b"%PDF-1.4 fake")
+        r = client.get(f"/api/v1/reports/{report_id}/pdf", headers=_auth(member))
+        assert r.status_code == 200 and r.content == b"%PDF-1.4 fake"
+        assert r.headers["content-type"] == "application/pdf"
+        assert r.headers["content-disposition"] == (
+            f'attachment; filename="report-{THIS_MONTH}.pdf"'
+        )
+        assert r.headers["cache-control"] == "private, no-store"
+        assert r.headers["x-content-type-options"] == "nosniff"
+        detail = client.get(f"/api/v1/reports/{report_id}", headers=_auth(member)).json()
+        assert detail["pdf_size"] == len(b"%PDF-1.4 fake")
+        assert "pdf" not in detail  # the bytes are never part of the JSON
+
+    def test_it_needs_a_login_and_another_tenant_gets_404(
+        self, admin: str, other: str, tenant_id: UUID, cid: str, queued: list[Any]
+    ) -> None:
+        report_id = _create(admin, cid).json()["report_id"]
+        self._store_pdf(tenant_id, report_id, b"%PDF-1.4 fake")
+        assert client.get(f"/api/v1/reports/{report_id}/pdf").status_code == 401
+        theirs = client.get(f"/api/v1/reports/{report_id}/pdf", headers=_auth(other))
+        assert theirs.status_code == 404
