@@ -16,12 +16,14 @@ from app.jobs.progress import is_cancelled, update_job
 from app.models.client import Client
 from app.models.job import Job
 from app.models.report import Report
+from app.reports.insights import generate_report_insights
 from app.reports.sections import Period
 from app.reports.snapshot import build_snapshot
 
 logger = logging.getLogger(__name__)
 
 REPORT_JOB = "report"
+INSIGHTS_UNAVAILABLE = "AI insights are unavailable, so this report shows the plain summary only."
 
 
 class _Cancelled(Exception):
@@ -53,6 +55,7 @@ async def run_report_job(db: AsyncSession, tenant_id: UUID, job_id: UUID) -> Non
     client = None
     if report is not None:
         client = await db.scalar(select(Client).where(Client.id == report.client_id))
+        created_by, client_id = report.created_by, report.client_id  # read before the commits
     if report is None or client is None:
         await update_job(
             db, tenant_id, job_id, status="failed", error="The client no longer exists.",
@@ -80,10 +83,22 @@ async def run_report_job(db: AsyncSession, tenant_id: UUID, job_id: UUID) -> Non
             period=Period.for_month(report.period_start.strftime("%Y-%m")),
             selected=list(report.sections), today=now.date(), now=now, step=step,
         )
+        await step(92, "Writing insights")
+        insights = None
+        try:
+            insights = await generate_report_insights(
+                db, tenant_id=tenant_id, user_id=created_by, client_id=client_id,
+                snapshot=snapshot,
+            )
+        except Exception:  # the model is an add-on (R-05): the report is still worth having
+            logger.exception("Report insights failed", extra={"report_id": str(report_id)})
+            await db.rollback()
+            await set_rls_context(db, tenant_id=tenant_id)
+            snapshot["warnings"].append(INSIGHTS_UNAVAILABLE)
         report = await db.scalar(select(Report).where(Report.id == report_id))
         if report is None:  # deleted while it was being built
             return
-        report.data, report.status = snapshot, "ready"
+        report.data, report.insights, report.status = snapshot, insights, "ready"
         await db.commit()
     except _Cancelled:
         await _close(db, tenant_id, report_id, "failed")  # the job row already says cancelled

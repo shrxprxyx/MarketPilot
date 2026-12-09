@@ -78,6 +78,7 @@ class ReportOut(BaseModel):
 
 class ReportDetailOut(ReportOut):
     data: dict[str, Any]
+    insights: dict[str, Any] | None
 
 
 class ReportListOut(BaseModel):
