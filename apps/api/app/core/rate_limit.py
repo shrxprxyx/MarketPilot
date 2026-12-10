@@ -14,12 +14,13 @@ import logging
 from collections.abc import Awaitable, Callable
 from typing import Annotated, Any
 
-from fastapi import Depends
+from fastapi import Depends, Request
 
 from app.auth.dependencies import CurrentUser, get_current_user
 from app.config import settings
 from app.core.errors import ProblemException
 from app.core.redis import get_redis
+from app.core.request import client_ip
 
 logger = logging.getLogger(__name__)
 
@@ -63,6 +64,28 @@ def rate_limit(
                     f"Rate limit reached for this {who}. Try again in {retry_after} seconds.",
                     headers={"Retry-After": str(retry_after)},
                 )
+
+    checker: Callable[..., Awaitable[None]] = _check
+    return Depends(checker)
+
+
+def ip_rate_limit(name: str, *, limit: int, window: int = DEFAULT_WINDOW_SECONDS) -> Any:
+    """Dependency for a route with no login (a public report link): `limit` requests per client
+    address per window. Same fail-open rule as `rate_limit` when Redis is unreachable."""
+
+    async def _check(request: Request) -> None:
+        try:
+            count, retry_after = await _hit(f"rl:{name}:ip:{client_ip(request)}", window)
+        except Exception:
+            logger.warning("Rate limiter unavailable; allowing %s", name, exc_info=True)
+            return
+        if count > max(1, round(limit * settings.rate_limit_scale)):
+            raise ProblemException(
+                429,
+                "Too Many Requests",
+                f"Too many requests. Try again in {retry_after} seconds.",
+                headers={"Retry-After": str(retry_after)},
+            )
 
     checker: Callable[..., Awaitable[None]] = _check
     return Depends(checker)

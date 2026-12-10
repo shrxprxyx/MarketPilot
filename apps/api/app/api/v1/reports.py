@@ -5,7 +5,7 @@ needs no model, so there is no usage row and no cost."""
 
 import hashlib
 import logging
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any
 from uuid import UUID
 
@@ -16,6 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import undefer
 
 from app.auth.dependencies import CurrentUser, get_current_user, require_role
+from app.config import settings
 from app.core.audit import log_audit
 from app.core.errors import ProblemException
 from app.core.pagination import decode_cursor, encode_cursor
@@ -30,6 +31,7 @@ from app.models.report import Report
 from app.reports.compare import is_future, month_bounds
 from app.reports.queue import enqueue_report
 from app.reports.runner import REPORT_JOB
+from app.reports.share import new_token
 from app.reports.snapshot import SECTION_NAMES
 
 logger = logging.getLogger(__name__)
@@ -81,6 +83,16 @@ class ReportDetailOut(ReportOut):
     data: dict[str, Any]
     insights: dict[str, Any] | None
     pdf_size: int | None
+    share_expires_at: datetime | None
+
+
+class ShareIn(BaseModel):
+    expires_in_days: int = Field(default=14, ge=1, le=90)
+
+
+class ShareOut(BaseModel):
+    url: str  # shown once: only a hash of the token is stored
+    expires_at: datetime
 
 
 class ReportListOut(BaseModel):
@@ -244,6 +256,60 @@ async def download_report_pdf(
             "X-Content-Type-Options": "nosniff",
         },
     )
+
+
+@router.post("/reports/{report_id}/share", response_model=ShareOut)
+async def share_report(
+    report_id: UUID,
+    request: Request,
+    current: Annotated[CurrentUser, WRITER],
+    db: DB,
+    body: ShareIn | None = None,
+) -> ShareOut:
+    days = (body or ShareIn()).expires_in_days
+    report = await _report_or_404(db, current, report_id)
+    if report.status != "ready":
+        raise ProblemException(409, "Conflict", "Only a finished report can be shared.")
+    token, token_hash = new_token()  # a second call replaces the first link
+    report.share_token_hash = token_hash
+    report.share_expires_at = datetime.now(UTC) + timedelta(days=days)
+    report.shared_by = current.user.id
+    out = ShareOut(
+        url=f"{settings.web_base_url.rstrip('/')}/r/{token}", expires_at=report.share_expires_at
+    )
+    log_audit(
+        db,
+        tenant_id=current.tenant_id,
+        actor_id=current.user.id,
+        action="report.shared",
+        entity="report",
+        entity_id=report.id,
+        meta={"expires_in_days": days},  # never the token
+        ip=client_ip(request),
+    )
+    await db.commit()
+    return out
+
+
+@router.delete("/reports/{report_id}/share", status_code=204)
+async def revoke_report_share(
+    report_id: UUID, request: Request, current: Annotated[CurrentUser, WRITER], db: DB
+) -> Response:
+    report = await _report_or_404(db, current, report_id)
+    if report.share_token_hash is not None:
+        report.share_token_hash = report.share_expires_at = None
+        log_audit(
+            db,
+            tenant_id=current.tenant_id,
+            actor_id=current.user.id,
+            action="report.share_revoked",
+            entity="report",
+            entity_id=report.id,
+            meta={},
+            ip=client_ip(request),
+        )
+    await db.commit()
+    return Response(status_code=204)
 
 
 @router.delete("/reports/{report_id}", status_code=204)
