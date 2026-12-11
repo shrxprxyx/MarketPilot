@@ -11,6 +11,19 @@ export function useIntegrations(enabled = true) {
   });
 }
 
+export type WordPressCategory = { id: number; name: string };
+
+/** The categories of the connected site, for choosing where a post goes. */
+export function useWordPressCategories(enabled: boolean) {
+  return useQuery({
+    queryKey: ["wordpress-categories"],
+    queryFn: () => apiFetch<WordPressCategory[]>("/integrations/wordpress/categories"),
+    enabled,
+    retry: false,
+    staleTime: 60_000,
+  });
+}
+
 export function useConnectIntegration() {
   const qc = useQueryClient();
   return useMutation({

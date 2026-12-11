@@ -50,6 +50,7 @@ const analyse = vi.fn();
 const select = vi.fn();
 const create = vi.fn();
 const record = vi.fn();
+const wordpress = vi.fn();
 vi.mock("@/lib/queries/content", async (orig) => ({
   ...(await orig<typeof import("@/lib/queries/content")>()),
   useContent: () => query,
@@ -57,12 +58,22 @@ vi.mock("@/lib/queries/content", async (orig) => ({
   useContentAction: () => ({ mutateAsync: (...a: unknown[]) => act(...a), isPending: false }),
   useSelectWinner: () => ({ mutate: (...a: unknown[]) => select(...a), isPending: false }),
   useCreateVariations: () => ({ mutate: (...a: unknown[]) => create(...a), isPending: false }),
+  usePublishToWordPress: () => ({ mutateAsync: (...a: unknown[]) => wordpress(...a), isPending: false }),
   useRecordResults: () => ({ mutateAsync: (...a: unknown[]) => record(...a), isPending: false }),
   useSeoAnalysis: () => ({ mutate: (...a: unknown[]) => analyse(...a), isPending: false }),
   useContentPreview: (_id: string, enabled: boolean) => {
     previewEnabled(enabled);
     return preview;
   },
+}));
+const integrations: { data?: unknown[]; isLoading: boolean } = { data: [], isLoading: false };
+const integrationsEnabled = vi.fn();
+vi.mock("@/lib/queries/integrations", () => ({
+  useIntegrations: (enabled: boolean) => {
+    integrationsEnabled(enabled);
+    return integrations;
+  },
+  useWordPressCategories: () => ({ data: [], isLoading: false, isError: false }),
 }));
 const download = vi.fn();
 vi.mock("@/lib/api/content-export", () => ({
@@ -487,6 +498,69 @@ describe("who can do what", () => {
     state("published", { published_url: "javascript:alert(1)" });
     view();
     expect(screen.queryByRole("link")).not.toBeInTheDocument();
+  });
+});
+
+describe("publishing to WordPress", () => {
+  const state = (status: string, over = {}) => {
+    query = { data: piece({ status, ...over }), isLoading: false, isError: false };
+  };
+  const has = (name: string | RegExp) => screen.queryByRole("button", { name }) !== null;
+  const draft = {
+    destination: "wordpress", mode: "draft", status: "draft", post_id: 90,
+    link: "https://blog.example.com/?p=90",
+    edit_url: "https://blog.example.com/wp-admin/post.php?post=90&action=edit",
+    warnings: [], at: "2026-12-10T10:00:00Z",
+  };
+
+  it("asks for the WordPress connection only for a manager looking at an approved blog post", () => {
+    const asked = (role: Role, status: string, type = "blog") => {
+      integrationsEnabled.mockClear();
+      as(role, "boss");
+      state(status, { type });
+      view().unmount();
+      return integrationsEnabled.mock.calls.map((c) => c[0]);
+    };
+    expect(asked("manager", "approved")).toContain(true);
+    expect(asked("admin", "approved")).toContain(true);
+    expect(asked("member", "approved")).not.toContain(true);
+    expect(asked("manager", "review")).not.toContain(true);
+    expect(asked("manager", "approved", "social")).not.toContain(true);
+  });
+
+  it("offers WordPress in the publish dialog when the site is connected", async () => {
+    integrations.data = [
+      { provider: "wordpress", status: "connected", label: "blog.example.com", last_error: null, connected_at: "2026-12-01T10:00:00Z" },
+    ];
+    as("manager", "boss");
+    state("approved");
+    view();
+    await userEvent.click(screen.getByRole("button", { name: /Publish/ }));
+    expect(screen.getByRole("radio", { name: "WordPress" })).toBeChecked();
+    expect(screen.getByText(/Send it to blog\.example\.com/)).toBeInTheDocument();
+    integrations.data = [];
+  });
+
+  it("says a draft is waiting in WordPress, with a link to open it, and keeps Publish", () => {
+    as("manager", "boss");
+    state("approved", { publication: draft });
+    view();
+    expect(screen.getByText(/Saved as a draft in WordPress/)).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Open it in WordPress" })).toHaveAttribute(
+      "href", draft.edit_url,
+    );
+    expect(has(/Publish/)).toBe(true);
+  });
+
+  it("does not claim a draft once the piece is published, or for a piece that never went to WordPress", () => {
+    as("manager", "boss");
+    state("published", { publication: { ...draft, mode: "publish", status: "publish" }, published_url: "https://blog.example.com/p/" });
+    const { unmount } = view();
+    expect(screen.queryByText(/Saved as a draft/)).not.toBeInTheDocument();
+    unmount();
+    state("approved", { publication: null });
+    view();
+    expect(screen.queryByText(/Saved as a draft/)).not.toBeInTheDocument();
   });
 });
 

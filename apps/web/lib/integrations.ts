@@ -19,7 +19,9 @@ export const wordpressSchema = z.object({
     .trim()
     .min(1, "Site address is required")
     .max(500, "Site address is too long")
-    .regex(/^https:\/\//i, "Use the site's https address, such as https://example.com"),
+    // Only a web address is checked here. Whether plain http is allowed depends on the setup
+    // (a local one allows it), so the API decides and says so.
+    .regex(/^https?:\/\//i, "Enter the site's web address, such as https://example.com"),
   username: z.string().trim().min(1, "Username is required").max(200, "Username is too long"),
   application_password: z
     .string()

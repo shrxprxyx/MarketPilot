@@ -123,9 +123,9 @@ describe("connecting", () => {
 
   it("checks the form before sending anything", async () => {
     const { user, dialog } = await open();
-    await user.type(within(dialog).getByLabelText("Site address"), "http://example.com");
+    await user.type(within(dialog).getByLabelText("Site address"), "example.com");
     await user.click(within(dialog).getByRole("button", { name: "Connect WordPress" }));
-    expect(await within(dialog).findByText(/Use the site's https address/)).toBeInTheDocument();
+    expect(await within(dialog).findByText(/Enter the site's web address/)).toBeInTheDocument();
     expect(within(dialog).getByText("Username is required")).toBeInTheDocument();
     expect(connect).not.toHaveBeenCalled();
   });

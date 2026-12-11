@@ -6,24 +6,18 @@ import { toast } from "sonner";
 import { FormError } from "@/components/auth/auth-card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
 import { ScorePanel } from "@/components/content/score-panel";
 import { SeoSuggestions } from "@/components/content/seo-suggestions";
+import { PublishDialog } from "@/components/content/publish-dialog";
 import { VariationsPanel } from "@/components/content/variations-panel";
 import { downloadContent } from "@/lib/api/content-export";
 import { ApiError } from "@/lib/api/problem";
 import { useSession } from "@/lib/auth/session-store";
+import { useIntegrations } from "@/lib/queries/integrations";
 import {
   PLATFORM_LABELS,
   useContent,
@@ -50,62 +44,6 @@ const selectedText = (piece: ContentDetail) =>
   (piece.variations.find((v) => v.is_selected) ?? piece.variations[0])?.body ?? "";
 // Only a web address is shown as a link, whatever the stored value is.
 const isWebAddress = (url: string | null): url is string => !!url && /^https?:\/\/\S+$/.test(url);
-
-function PublishDialog({
-  onClose,
-  onPublish,
-  busy,
-}: {
-  onClose: () => void;
-  onPublish: (url: string | undefined) => void;
-  busy: boolean;
-}) {
-  const [url, setUrl] = useState("");
-  const [error, setError] = useState<string | null>(null);
-
-  function submit(e: React.FormEvent) {
-    e.preventDefault();
-    const address = url.trim();
-    if (address && !/^https?:\/\/\S+$/.test(address)) {
-      setError("Enter a web address starting with http:// or https://, or leave it empty.");
-      return;
-    }
-    onPublish(address || undefined);
-  }
-
-  return (
-    <Dialog open onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="sm:max-w-md">
-        <DialogHeader>
-          <DialogTitle>Mark as published</DialogTitle>
-          <DialogDescription>
-            Record where it went live, if you know. Publishing straight to a website comes later.
-          </DialogDescription>
-        </DialogHeader>
-        <form noValidate onSubmit={submit} className="flex flex-col gap-4">
-          <div className="flex flex-col gap-2">
-            <Label htmlFor="published-url">Address (optional)</Label>
-            <Input
-              id="published-url"
-              placeholder="https://"
-              value={url}
-              onChange={(e) => setUrl(e.target.value)}
-            />
-          </div>
-          <FormError message={error} />
-          <DialogFooter>
-            <Button type="button" variant="outline" onClick={onClose}>
-              Cancel
-            </Button>
-            <Button type="submit" disabled={busy}>
-              {busy ? "Publishing…" : "Mark as published"}
-            </Button>
-          </DialogFooter>
-        </form>
-      </DialogContent>
-    </Dialog>
-  );
-}
 
 function Preview({ piece }: { piece: ContentDetail }) {
   const preview = useContentPreview(piece.id, true);
@@ -235,6 +173,9 @@ function Actions({ piece, canManage, isAuthor }: { piece: ContentDetail; canMana
   const act = useContentAction(piece.id, piece.client_id);
   const [error, setError] = useState<string | null>(null);
   const [publishing, setPublishing] = useState(false);
+  // Only a manager can publish, and only a blog post can go to WordPress: ask no one else.
+  const integrations = useIntegrations(canManage && piece.type === "blog" && piece.status === "approved");
+  const wordpress = integrations.data?.find((i) => i.provider === "wordpress");
 
   async function run(action: ContentAction, published_url?: string) {
     setError(null);
@@ -278,6 +219,25 @@ function Actions({ piece, canManage, isAuthor }: { piece: ContentDetail; canMana
       <div className="flex flex-wrap items-center gap-3">
         {buttons}
         {waiting && <p className="text-sm text-muted-foreground">{waiting}</p>}
+        {piece.status === "approved" && piece.publication?.mode === "draft" && (
+          <p className="text-sm">
+            Saved as a draft in WordPress
+            {isWebAddress(piece.publication.edit_url) && (
+              <>
+                {". "}
+                <a
+                  href={piece.publication.edit_url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="underline underline-offset-4"
+                >
+                  Open it in WordPress
+                </a>
+              </>
+            )}
+            .
+          </p>
+        )}
         {piece.status === "published" && (
           <p className="text-sm">
             Published
@@ -302,9 +262,11 @@ function Actions({ piece, canManage, isAuthor }: { piece: ContentDetail; canMana
       <FormError message={error} />
       {publishing && (
         <PublishDialog
+          piece={piece}
+          wordpress={wordpress}
           busy={act.isPending}
           onClose={() => setPublishing(false)}
-          onPublish={(url) => run("publish", url)}
+          onManual={(url) => run("publish", url)}
         />
       )}
     </div>

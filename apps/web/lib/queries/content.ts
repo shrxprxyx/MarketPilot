@@ -42,10 +42,23 @@ export type ContentVariation = {
   result_notes: string | null;
 };
 
+/** What WordPress answered when the piece was sent there (apps/api/app/content/publishing.py). */
+export type Publication = {
+  destination: "wordpress";
+  mode: "draft" | "publish";
+  status: string; // what WordPress made of it: publish, draft, pending, future
+  post_id: number;
+  link: string;
+  edit_url: string;
+  warnings: string[];
+  at: string;
+};
+
 export type ContentDetail = ContentSummary & {
   outline: Record<string, unknown> | null;
   published_url: string | null;
   published_at: string | null;
+  publication: Publication | null;
   approved_by: string | null;
   approved_at: string | null;
   sources: StrategySource[];
@@ -193,6 +206,22 @@ export function useContentAction(contentId: string, clientId: string) {
       apiFetch<ContentDetail>(`/content/${contentId}/${action}`, {
         method: "POST",
         ...(published_url && { body: JSON.stringify({ published_url }) }),
+      }),
+    onSuccess: after,
+  });
+}
+
+export type WordPressPublish = { mode: "draft" | "publish"; category_ids: number[] };
+
+/** Sends an approved blog post to the connected WordPress site, as a draft or live. Asking again
+ * rewrites the same post, so a retry after a failure never makes a second one. */
+export function usePublishToWordPress(contentId: string, clientId: string) {
+  const after = useAfterChange(contentId, clientId);
+  return useMutation({
+    mutationFn: (request: WordPressPublish) =>
+      apiFetch<ContentDetail>(`/content/${contentId}/publish`, {
+        method: "POST",
+        body: JSON.stringify({ destination: "wordpress", ...request }),
       }),
     onSuccess: after,
   });
