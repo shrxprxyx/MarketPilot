@@ -12,7 +12,7 @@ describe("navFor", () => {
     expect(navFor("member").map((s) => s.label)).toEqual(["A · WORKSPACE"]);
   });
 
-  it("adds AI models and Usage for a manager, but not Team", () => {
+  it("adds AI models, Usage and Integrations for a manager, but not Team", () => {
     expect(labels("manager")).toEqual([
       "Dashboard",
       "Clients",
@@ -20,6 +20,7 @@ describe("navFor", () => {
       "Analytics",
       "AI models",
       "Usage",
+      "Integrations",
     ]);
   });
 
@@ -33,6 +34,7 @@ describe("navFor", () => {
       "AI models",
       "Usage",
       "Agency",
+      "Integrations",
       "Audit log",
     ]);
     expect(navFor("admin").map((s) => s.label)).toEqual([
@@ -44,12 +46,12 @@ describe("navFor", () => {
 
   it("numbers items continuously across sections", () => {
     const numbers = navFor("admin").flatMap((s) => s.items.map((i) => i.number));
-    expect(numbers).toEqual(["01", "02", "03", "04", "05", "06", "07", "08", "09"]);
+    expect(numbers).toEqual(["01", "02", "03", "04", "05", "06", "07", "08", "09", "10"]);
   });
 
-  it("numbers a manager's items 01 to 06 with no gap", () => {
+  it("numbers a manager's items 01 to 07 with no gap", () => {
     const numbers = navFor("manager").flatMap((s) => s.items.map((i) => i.number));
-    expect(numbers).toEqual(["01", "02", "03", "04", "05", "06"]);
+    expect(numbers).toEqual(["01", "02", "03", "04", "05", "06", "07"]);
   });
 });
 
@@ -75,6 +77,7 @@ describe("pageLabel", () => {
     expect(pageLabel("/team")).toBe("Team");
     expect(pageLabel("/settings/ai")).toBe("AI models");
     expect(pageLabel("/settings/audit-log")).toBe("Audit log");
+    expect(pageLabel("/settings/integrations")).toBe("Integrations");
   });
 
   it("uses the parent item for nested routes", () => {

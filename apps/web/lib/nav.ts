@@ -32,6 +32,7 @@ const SECTIONS: {
     label: "C · SETTINGS",
     items: [
       { label: "Agency", href: "/settings/agency", roles: ["admin"] },
+      { label: "Integrations", href: "/settings/integrations", roles: MANAGERS },
       { label: "Audit log", href: "/settings/audit-log", roles: ["admin"] },
     ],
   },
