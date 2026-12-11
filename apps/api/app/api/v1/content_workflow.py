@@ -3,17 +3,18 @@ submit its own drafts; approving, asking for changes and publishing are for admi
 checked here on the server (§2.2). See app.content.workflow for the rules."""
 
 import logging
-from typing import Annotated, Any
+from datetime import UTC, datetime
+from typing import Annotated, Any, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Request
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.v1.content import ContentDetailOut, detail_out
 from app.auth.dependencies import CurrentUser, get_current_user, require_role
-from app.content import seo_analysis, workflow
+from app.content import publishing, seo_analysis, workflow
 from app.content.rescore import rescore
 from app.core.audit import log_audit
 from app.core.errors import ProblemException
@@ -65,9 +66,22 @@ class SeoAnalysisOut(BaseModel):
 
 
 class PublishIn(BaseModel):
-    """Where it was published, when a person did it by hand (WordPress will fill this in)."""
+    """How a piece is published. `manual` records that a person did it, with the address if they
+    know it. `wordpress` sends it to the agency's connected site, as a draft or live, in the
+    categories chosen."""
 
+    destination: Literal["manual", "wordpress"] = "manual"
+    mode: Literal["draft", "publish"] = "publish"
+    category_ids: list[int] = Field(default_factory=list, max_length=20)
     published_url: str | None = Field(default=None, max_length=2000, pattern=r"^https?://\S+$")
+
+    @model_validator(mode="after")
+    def _fits_the_destination(self) -> "PublishIn":
+        if self.destination == "wordpress" and self.published_url:
+            raise ValueError("WordPress gives the address itself.")
+        if self.destination == "manual" and (self.mode == "draft" or self.category_ids):
+            raise ValueError("A manual publish has no draft and no categories.")
+        return self
 
 
 async def _finish(
@@ -168,12 +182,34 @@ async def approve_content(
 async def publish_content(
     content_id: UUID, request: Request, current: MANAGER, db: DB, body: PublishIn | None = None
 ) -> ContentDetailOut:
-    """Marks an approved piece published, with the address it went to if a person knows it."""
+    """Publishes an approved piece. By hand, it records the address a person gives. To WordPress,
+    it sends the post as a draft or live: only a post WordPress says is live makes the piece
+    published, and a draft leaves it approved with the post's edit address saved on it."""
+    body = body or PublishIn()
     piece = await workflow.load_piece(db, current, content_id)
     before = piece.status
-    workflow.publish(piece, body.published_url if body else None)
+    if body.destination == "manual":
+        workflow.publish(piece, body.published_url)
+        return await _finish(
+            db, request, current, piece, "published", before, None, url=piece.published_url
+        )
+    workflow.ensure_publishable(piece)
+    post, warnings = await publishing.to_wordpress(
+        db, piece, mode=body.mode, category_ids=body.category_ids
+    )
+    live = post.status == "publish"
+    if body.mode == "publish" and not live:
+        warnings.append(f"WordPress saved the post as {post.status}, not live.")
+    piece.publication = {
+        "destination": "wordpress", "mode": body.mode, "status": post.status,
+        "post_id": post.id, "link": post.link, "edit_url": post.edit_url,
+        "warnings": warnings, "at": datetime.now(UTC).isoformat(),
+    }
+    if live:
+        workflow.publish(piece, post.link or None)
     return await _finish(
-        db, request, current, piece, "published", before, None, url=piece.published_url
+        db, request, current, piece, "published" if live else "sent_to_wordpress", before, None,
+        destination="wordpress", mode=body.mode, post_id=post.id, url=piece.published_url,
     )
 
 

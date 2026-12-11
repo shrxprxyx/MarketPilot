@@ -253,6 +253,7 @@ async def test_a_post_answer_without_an_id_is_not_taken_for_success() -> None:
 # ---------- publishing a piece: the HTML and the SEO fields ----------
 
 POSTS = ("POST", "/wp-json/wp/v2/posts")
+LOOKUP = ("GET", "/wp-json/wp/v2/posts")  # find a post by its slug; none yet
 CREATED = {"id": 90, "link": "https://blog.example.com/hello/", "status": "draft"}
 YOAST = {"_yoast_wpseo_title", "_yoast_wpseo_metadesc"}
 RANK_MATH = {"rank_math_title", "rank_math_description"}
@@ -269,7 +270,7 @@ def posts_that_accept(*accepted: set[str]) -> Site:
             return httpx.Response(400, json={"code": "rest_invalid_param", "message": SECRET})
         return httpx.Response(201, json=CREATED)
 
-    return Site({POSTS: handler})
+    return Site({LOOKUP: [], POSTS: handler})
 
 
 async def publish(site: Site, **over: Any) -> tuple[wordpress.Post, list[str]]:
@@ -315,14 +316,14 @@ async def test_a_site_that_takes_no_seo_field_still_gets_the_post_with_the_excer
 
 async def test_only_a_400_is_retried_anything_else_stops_at_the_first_post() -> None:
     for status in (401, 500, 429):
-        site = Site({POSTS: httpx.Response(status, json={"message": SECRET})})
+        site = Site({LOOKUP: [], POSTS: httpx.Response(status, json={"message": SECRET})})
         with pytest.raises(ProviderError) as caught:
             await publish(site)
         assert len(sent(site)) == 1 and SECRET not in caught.value.reason
 
 
 async def test_a_post_the_site_refuses_even_without_seo_fields_is_an_error() -> None:
-    site = Site({POSTS: httpx.Response(400, json={"message": SECRET})})
+    site = Site({LOOKUP: [], POSTS: httpx.Response(400, json={"message": SECRET})})
     with pytest.raises(ProviderError, match=r"refused to create the post \(400\)") as caught:
         await publish(site)
     metas = [set(b.get("meta", {})) for b in sent(site)]
@@ -367,6 +368,46 @@ async def test_control_characters_never_reach_the_title_or_the_seo_fields() -> N
     (body,) = sent(site)
     assert body["title"] == "Hel lo  there" and body["excerpt"] == "A B"
     assert all("\x00" not in v and "\x07" not in v for v in body["meta"].values())
+
+
+async def test_a_post_already_there_is_rewritten_not_created_again() -> None:
+    found = [{"id": 55, "link": "https://blog.example.com/?p=55", "status": "draft"}]
+    live = {**found[0], "status": "publish"}
+    site = Site({LOOKUP: found, ("POST", "/wp-json/wp/v2/posts/55"): live})
+    post, warnings = await publish(site, status="publish")
+    assert (post.id, post.status, warnings) == (55, "publish", [])
+    assert [r.url.path for r in site.requests if r.method == "POST"] == ["/wp-json/wp/v2/posts/55"]
+    assert sent(site)[0]["status"] == "publish" and sent(site)[0]["slug"] == "piece-1"
+
+
+async def test_a_post_that_is_already_live_is_never_taken_down() -> None:
+    found = [{"id": 55, "link": "https://blog.example.com/x/", "status": "publish"}]
+    site = Site({LOOKUP: found, ("POST", "/wp-json/wp/v2/posts/55"): {**found[0]}})
+    post, _ = await publish(site, status="draft")
+    assert post.status == "publish" and sent(site)[0]["status"] == "publish"
+
+
+async def test_asking_again_after_a_lost_answer_does_not_make_a_second_post() -> None:
+    posts: list[dict[str, Any]] = []
+
+    def create(request: httpx.Request) -> httpx.Response:
+        posts.append({"id": 90, "link": "https://blog.example.com/p/", "status": "draft"})
+        raise httpx.ReadTimeout("the answer never arrived")  # the site made it, we never heard
+
+    def lookup(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json=list(posts))
+
+    def rewrite(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json=posts[0])
+
+    site = Site({LOOKUP: lookup, POSTS: create, ("POST", "/wp-json/wp/v2/posts/90"): rewrite})
+    with pytest.raises(ProviderError, match="did not answer in time"):
+        await publish(site)
+    post, _ = await publish(site)  # the retry
+    assert post.id == 90 and len(posts) == 1
+    assert [r.url.path for r in site.requests if r.method == "POST"] == [
+        "/wp-json/wp/v2/posts", "/wp-json/wp/v2/posts/90",
+    ]
 
 
 def test_the_module_registers_exactly_one_provider() -> None:

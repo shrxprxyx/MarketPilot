@@ -17,7 +17,13 @@ from app.core.rate_limit import rate_limit
 from app.core.request import client_ip
 from app.db.session import get_db
 from app.integrations import service
-from app.integrations.service import IntegrationError, UnknownProvider
+from app.integrations.service import (
+    IntegrationError,
+    NotConnected,
+    ProviderError,
+    UnknownProvider,
+)
+from app.integrations.wordpress import connected_client
 from app.models.google import Integration
 
 router = APIRouter(tags=["integrations"])
@@ -46,6 +52,8 @@ class IntegrationOut(BaseModel):
 def _refused(exc: IntegrationError) -> ProblemException:
     if isinstance(exc, UnknownProvider):
         return ProblemException(404, "Not Found", exc.message)
+    if isinstance(exc, NotConnected):
+        return ProblemException(409, "Conflict", exc.message)
     return ProblemException(422, "Unprocessable Entity", exc.message)
 
 
@@ -68,6 +76,27 @@ async def list_integrations(
         .order_by(Integration.provider)
     )
     return [IntegrationOut.of(r) for r in rows]
+
+
+class CategoryOut(BaseModel):
+    id: int
+    name: str
+
+
+@router.get(
+    "/integrations/wordpress/categories", response_model=list[CategoryOut], dependencies=[CALLS]
+)
+async def wordpress_categories(
+    current: Annotated[CurrentUser, WRITER], db: DB
+) -> list[CategoryOut]:
+    """The categories of the connected WordPress site, for choosing where a post goes."""
+    try:
+        wordpress = await connected_client(db, current.tenant_id)
+        return [CategoryOut(**c) for c in await wordpress.categories()]
+    except IntegrationError as exc:
+        raise _refused(exc) from None
+    except ProviderError as exc:
+        raise ProblemException(502, "Bad Gateway", exc.reason) from None
 
 
 @router.post(

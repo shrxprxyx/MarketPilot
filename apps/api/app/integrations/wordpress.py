@@ -9,14 +9,17 @@ import re
 from dataclasses import dataclass
 from typing import Any, ClassVar
 from urllib.parse import urlsplit
+from uuid import UUID
 
 import httpx
 from pydantic import BaseModel, Field, field_validator
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
 from app.content.export import render_fragment
 from app.integrations import http, service
-from app.integrations.service import ProviderError
+from app.integrations.service import NotConnected, ProviderError
+from app.models.google import NEEDS_RECONNECT
 
 API = "/wp-json/wp/v2"
 _CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
@@ -148,7 +151,13 @@ class WordPressClient:
         title and description in each SEO plugin's fields. A site that refuses SEO fields gets
         them dropped, plugin by plugin, and the post still goes out with a warning. Only a 400
         is retried: WordPress checks the fields before it makes anything, so a refusal made no
-        post, and any other failure ends here."""
+        post, and any other failure ends here.
+
+        The post is looked up by `slug` first and rewritten if it is there, so asking again after
+        an answer was lost never makes a second one. A post that is already live stays live."""
+        existing = await self.find_post(slug)
+        if existing is not None and existing.status == "publish":
+            status = "publish"
         title = _CONTROL.sub(" ", title).strip()
         description = _CONTROL.sub(" ", description).strip()
         fields = {
@@ -170,7 +179,7 @@ class WordPressClient:
                 post = await self.create_post(
                     title=title, content=render_fragment(body), status=status, slug=slug,
                     excerpt=description[:MAX_EXCERPT] or None, category_ids=category_ids,
-                    meta=meta or None,
+                    meta=meta or None, post_id=existing.id if existing else None,
                 )
             except ProviderError as exc:
                 if exc.status != 400:
@@ -185,7 +194,9 @@ class WordPressClient:
     async def create_post(
         self, *, title: str, content: str, status: str, slug: str, excerpt: str | None = None,
         category_ids: list[int] | None = None, meta: dict[str, str] | None = None,
+        post_id: int | None = None,
     ) -> Post:
+        """Makes the post, or with `post_id` rewrites that one (WordPress updates with a POST)."""
         body: dict[str, Any] = {"title": title, "content": content, "status": status, "slug": slug}
         if excerpt:
             body["excerpt"] = excerpt
@@ -193,7 +204,10 @@ class WordPressClient:
             body["categories"] = category_ids
         if meta:
             body["meta"] = meta
-        return self._post(await self._call("POST", "/posts", "create the post", body=body))
+        path, what = ("/posts", "create the post") if post_id is None else (
+            f"/posts/{post_id}", "update the post"
+        )
+        return self._post(await self._call("POST", path, what, body=body))
 
 
 class WordPress:
@@ -214,3 +228,15 @@ class WordPress:
 
 
 service.PROVIDERS[WordPress.name] = WordPress()
+
+
+async def connected_client(db: AsyncSession, tenant_id: UUID) -> WordPressClient:
+    """A client for the agency's WordPress site. Raises NotConnected when there is none to use."""
+    row = await service.get(db, tenant_id, WordPress.name)
+    if row is None:
+        raise NotConnected("Connect WordPress in the integration settings first.")
+    if row.status == NEEDS_RECONNECT:
+        raise NotConnected("WordPress needs to be connected again in the integration settings.")
+    provider = service.PROVIDERS[WordPress.name]
+    assert isinstance(provider, WordPress)
+    return provider.client(WordPressCredentials.model_validate(service.credentials_of(row)))

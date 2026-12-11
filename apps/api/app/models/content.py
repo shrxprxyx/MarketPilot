@@ -61,6 +61,8 @@ class ContentPiece(UUIDMixin, TimestampMixin, Base):
     voice_score: Mapped[int | None] = mapped_column(Integer, nullable=True)
     published_url: Mapped[str | None] = mapped_column(Text, nullable=True)
     published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # What WordPress answered when the piece was sent there (post id, links, status, warnings).
+    publication: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
     approved_by: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
     )

@@ -106,6 +106,7 @@ class ContentDetailOut(ContentOut):
     outline: dict[str, Any] | None
     published_url: str | None
     published_at: datetime | None
+    publication: dict[str, Any] | None
     approved_by: UUID | None
     approved_at: datetime | None
     sources: list[dict[str, Any]]

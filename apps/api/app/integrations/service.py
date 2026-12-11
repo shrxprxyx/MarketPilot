@@ -43,6 +43,10 @@ class IntegrationError(Exception):
         self.message = message
 
 
+class NotConnected(IntegrationError):
+    """The agency has not connected this provider, or its connection needs renewing."""
+
+
 class UnknownProvider(IntegrationError):
     """No such integration here (Google has its own routes)."""
 

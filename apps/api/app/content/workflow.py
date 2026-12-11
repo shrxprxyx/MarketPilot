@@ -178,9 +178,13 @@ async def approve(db: AsyncSession, current: CurrentUser, piece: ContentPiece) -
     return await _sync_index(db, piece, indexed=True)
 
 
-def publish(piece: ContentPiece, url: str | None) -> None:
+def ensure_publishable(piece: ContentPiece) -> None:
     if piece.status != "approved":
         raise _wrong_state("published", piece, "an approved piece")
+
+
+def publish(piece: ContentPiece, url: str | None) -> None:
+    ensure_publishable(piece)
     piece.status = "published"
     piece.published_url = url
     piece.published_at = datetime.now(UTC)
