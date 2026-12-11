@@ -109,7 +109,7 @@ async def run_report_job(db: AsyncSession, tenant_id: UUID, job_id: UUID) -> Non
         if logo_warning:
             snapshot["warnings"].append(logo_warning)
         pdf = None
-        try:  # last, so it holds the final warnings; the PDF is an add-on like the insights
+        try:  # last, from the finished snapshot; the PDF is an add-on like the insights
             pdf = await asyncio.to_thread(
                 build_pdf, snapshot, insights, Branding(name, color, footer, logo)
             )

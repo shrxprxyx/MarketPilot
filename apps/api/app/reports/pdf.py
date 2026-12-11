@@ -2,7 +2,8 @@
 with ReportLab, in memory, in the worker, so the PDF can never disagree with the page. The look
 comes only from the tenant: logo, colour and footer. Nothing in the file names this product,
 including the metadata, whose Creator and Producer are the tenant's name. Each chart is followed by
-a table of its numbers, so the PDF reads in grayscale and with a screen reader.
+a table of its numbers, so the PDF reads in grayscale and with a screen reader. The snapshot's
+warnings are notes for the agency and may quote internal errors, so they are never printed.
 
 Text in the snapshot and insights came from outside (client names, page titles, queries, model
 output), and Paragraph reads a tag syntax, so every string is escaped before it is used. The fonts
@@ -285,8 +286,6 @@ def _sections(
                           _table(rows, s, [CONTENT_WIDTH * f for f in (0.2, 0.2, 0.6)])])
         section(f"Next month: {upcoming['month']}", [Paragraph(_text(upcoming["summary"]), s.body)],
                 *parts)
-    if snapshot.get("warnings"):
-        section("Left out or incomplete", _bullets(snapshot["warnings"], s))
     return out
 
 

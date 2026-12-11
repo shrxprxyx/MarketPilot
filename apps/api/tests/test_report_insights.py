@@ -170,7 +170,7 @@ def test_the_job_stores_a_pdf_with_the_tenants_footer(
     assert data is not None and data.startswith(b"%PDF") and len(data) == report.pdf_size
     text = "\n".join(p.extract_text() for p in PdfReader(io.BytesIO(data)).pages)
     assert "Footer for the report" in text
-    assert runner.INSIGHTS_UNAVAILABLE in text  # the PDF holds the final warnings
+    assert runner.INSIGHTS_UNAVAILABLE not in text  # a note for the agency, not the client
 
 
 def test_a_pdf_that_cannot_be_made_still_gives_a_ready_report_with_a_warning(

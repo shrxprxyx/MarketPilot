@@ -90,7 +90,7 @@ def test_a_report_is_a_pdf_under_the_cap_with_the_tenants_footer_and_no_product_
     assert (meta.author, meta.creator, meta.producer) == ("Pixel Agency",) * 3
     assert PRODUCT.decode().lower() not in str(dict(meta)).lower()
     page_text = _text(data)
-    assert "Page 1" in page_text and "Acme Shoes" in page_text and "Left out" in page_text
+    assert "Page 1" in page_text and "Acme Shoes" in page_text
 
 
 def test_no_logo_or_colour_still_gives_a_valid_pdf_with_the_agency_name() -> None:
@@ -130,10 +130,17 @@ def test_hostile_text_is_printed_literally_and_cannot_break_the_layout() -> None
     evil = "<b>Acme</b> </para> <font color='red'>& <img src='x'/>"
     snapshot = _snapshot(evil)
     snapshot["content"]["top_pieces"][0]["title"] = "</para><b>x"
-    snapshot["warnings"] = ["<unterminated"]
+    snapshot["warnings"] = ["<unterminated"]  # agency-only: never printed, whatever it holds
     insights = _insights(wins=[{"text": "<i>Up</i> </para>", "metric": "m", "warnings": []}])
     text = _text(build_pdf(snapshot, insights, Branding("<b>Pixel</b> </para>", None, "</para>")))
-    assert evil in text and "<unterminated" in text and "<i>Up</i> </para>" in text
+    assert evil in text and "<i>Up</i> </para>" in text
+
+
+def test_the_agencys_warnings_are_never_printed() -> None:
+    snapshot = _snapshot()
+    snapshot["warnings"] = ["Search was omitted.", "Google rejected the request (403): internal"]
+    text = _text(build_pdf(snapshot, None, Branding("A")))
+    assert "omitted" not in text and "internal" not in text and "Left out" not in text
 
 
 def test_a_pdf_over_the_cap_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
