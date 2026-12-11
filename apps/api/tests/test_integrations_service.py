@@ -211,3 +211,37 @@ async def test_no_secret_reaches_a_log_line(who: Any, caplog: pytest.LogCaptureF
         await service.disconnect(s, row, user_id=user_id)
         await s.commit()
     assert SECRET not in caplog.text and "password" not in caplog.text.lower()
+
+
+async def test_wordpress_connects_through_the_service_with_a_normalised_address(
+    who: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import httpx
+
+    from app.integrations.wordpress import WordPress
+
+    async def allow(url: str) -> None:
+        return None
+
+    def site(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"id": 1, "capabilities": {"edit_posts": True}})
+
+    monkeypatch.setitem(
+        service.PROVIDERS, "wordpress", WordPress(transport=httpx.MockTransport(site), check=allow)
+    )
+    tenant_id, user_id = who
+    raw = {
+        "site_url": "https://Blog.Example.com/wp-admin/", "username": "editor",
+        "application_password": SECRET,
+    }
+    async with await _session(tenant_id) as s:
+        row = await _connect(s, who, provider="wordpress", raw=raw)
+        await s.commit()
+        assert row.label == "blog.example.com"
+        assert SECRET not in row.config_enc and "blog.example.com" not in row.config_enc
+        assert service.credentials_of(row) == {
+            "site_url": "https://blog.example.com", "username": "editor",
+            "application_password": SECRET,
+        }
+        with pytest.raises(IntegrationError, match="site_url"):
+            await _connect(s, who, provider="wordpress", raw={**raw, "site_url": "http://x.com"})
