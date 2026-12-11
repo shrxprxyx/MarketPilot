@@ -5,6 +5,7 @@ fields are the publish step's business (6d, 6e).
 
 Every status the site answers with becomes a short reason in our own words (see `_reason`)."""
 
+import re
 from dataclasses import dataclass
 from typing import Any, ClassVar
 from urllib.parse import urlsplit
@@ -13,11 +14,24 @@ import httpx
 from pydantic import BaseModel, Field, field_validator
 
 from app.config import settings
+from app.content.export import render_fragment
 from app.integrations import http, service
 from app.integrations.service import ProviderError
 
 API = "/wp-json/wp/v2"
+_CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
+MAX_EXCERPT = 1000
 
+# Core WordPress takes no SEO fields over REST unless a plugin registers them, so these are tried
+# and may be refused. Each plugin is (title field, description field).
+SEO_PLUGINS = {
+    "Yoast SEO": ("_yoast_wpseo_title", "_yoast_wpseo_metadesc"),
+    "Rank Math": ("rank_math_title", "rank_math_description"),
+}
+SEO_WARNING = (
+    "SEO plugin fields ({names}) were not accepted by this site. They are set only if your "
+    "plugin exposes them to the REST API. The meta description was sent as the post excerpt."
+)
 
 class WordPressCredentials(BaseModel):
     site_url: str = Field(max_length=500)
@@ -58,7 +72,9 @@ def _reason(status: int, what: str) -> ProviderError:
         return ProviderError("No WordPress REST API was found at this address.")
     if status >= 500:
         return ProviderError(f"WordPress answered with an error ({status}).", rejected=False)
-    return ProviderError(f"WordPress refused to {what} ({status}).", rejected=False)
+    return ProviderError(
+        f"WordPress refused to {what} ({status}).", rejected=False, status=status
+    )
 
 
 class WordPressClient:
@@ -122,6 +138,49 @@ class WordPressClient:
         if not isinstance(data, list):
             raise ProviderError("The site did not answer like WordPress.", rejected=False)
         return self._post(data[0]) if data else None
+
+    async def publish_post(
+        self, *, title: str, body: str, description: str, status: str, slug: str,
+        category_ids: list[int] | None = None,
+    ) -> tuple[Post, list[str]]:
+        """Creates the post from a piece of content: its text as sanitised HTML (the export's
+        sanitiser; generated text is untrusted), the meta description as the excerpt, and the
+        title and description in each SEO plugin's fields. A site that refuses SEO fields gets
+        them dropped, plugin by plugin, and the post still goes out with a warning. Only a 400
+        is retried: WordPress checks the fields before it makes anything, so a refusal made no
+        post, and any other failure ends here."""
+        title = _CONTROL.sub(" ", title).strip()
+        description = _CONTROL.sub(" ", description).strip()
+        fields = {
+            name: {
+                key: value for key, value in zip(keys, (title, description), strict=True) if value
+            }
+            for name, keys in SEO_PLUGINS.items()
+        }
+        # Everything first, then one plugin at a time, then none; an attempt that repeats an
+        # earlier one (a field left empty) is dropped.
+        tries: list[tuple[list[str], dict[str, str]]] = []
+        for plugins in [list(fields), *([name] for name in fields), []]:
+            meta = {k: v for name in plugins for k, v in fields[name].items()}
+            if all(meta != earlier for _, earlier in tries):
+                tries.append((plugins, meta))
+        refused: ProviderError | None = None
+        for index, (plugins, meta) in enumerate(tries):
+            try:
+                post = await self.create_post(
+                    title=title, content=render_fragment(body), status=status, slug=slug,
+                    excerpt=description[:MAX_EXCERPT] or None, category_ids=category_ids,
+                    meta=meta or None,
+                )
+            except ProviderError as exc:
+                if exc.status != 400:
+                    raise
+                refused = exc
+                continue
+            lost = [name for name in fields if name not in plugins]
+            return post, [SEO_WARNING.format(names=", ".join(lost))] if index and lost else []
+        assert refused is not None
+        raise refused
 
     async def create_post(
         self, *, title: str, content: str, status: str, slug: str, excerpt: str | None = None,

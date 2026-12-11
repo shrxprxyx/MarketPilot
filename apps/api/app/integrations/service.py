@@ -28,10 +28,11 @@ class ProviderError(Exception):
     `rejected` is True when the provider refused the credentials, False when it could not be
     reached; only a refusal means the connection needs renewing."""
 
-    def __init__(self, reason: str, *, rejected: bool = True) -> None:
+    def __init__(self, reason: str, *, rejected: bool = True, status: int | None = None) -> None:
         super().__init__(reason)
         self.reason = reason[:MAX_ERROR]
         self.rejected = rejected
+        self.status = status  # the HTTP status the provider answered with, when it did
 
 
 class IntegrationError(Exception):

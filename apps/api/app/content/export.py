@@ -40,6 +40,12 @@ def sanitise(fragment: str) -> str:
     )
 
 
+def render_fragment(body: str, *, breaks: bool = False) -> str:
+    """The text as sanitised HTML with no page around it, for a place that has its own page (a
+    WordPress post). The same allow-list as the export, so the two can never differ."""
+    return sanitise(_renderer(breaks).render(body))
+
+
 def render_markdown(
     *, title: str, body: str, description: str, keyword: str, platform: str | None
 ) -> str:
@@ -55,7 +61,7 @@ def render_html(
 ) -> str:
     """A complete page. `heading` puts the title above the text, as a blog post has it; a social
     post's title is only a label for it."""
-    parts = [sanitise(_renderer(breaks).render(body))]
+    parts = [render_fragment(body, breaks=breaks)]
     if heading:
         parts.insert(0, f"<h1>{html.escape(title)}</h1>\n")
     head = (
