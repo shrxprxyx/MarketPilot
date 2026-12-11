@@ -99,3 +99,99 @@ test("reports: the tab, a stored report with deltas and charts, accessible and o
   await page.getByRole("button", { name: "Confirm delete" }).click();
   await expect(page.getByText(/No reports yet/)).toBeVisible();
 });
+
+test("reports: download the PDF, share a link, read it with no login, and stop sharing", async ({
+  page,
+  browser,
+}) => {
+  await registerAgency(page, "share");
+  await page.goto("/clients");
+  await page.getByRole("button", { name: "New client" }).click();
+  await page.getByLabel("Name").fill("Share Co");
+  await page.getByRole("button", { name: "Create client" }).click();
+  await expect(page.getByRole("heading", { name: "Share Co" })).toBeVisible();
+  const clientUrl = page.url();
+
+  // A finished report with insights (one quotes a figure that is not in the data) and a PDF.
+  const data = JSON.stringify({
+    ...SNAPSHOT, client: { name: "Share Co", website: null }, warnings: ["Google 403 internal detail"],
+  }).replace(/'/g, "''");
+  const insights = JSON.stringify({
+    summary: "A steady month for Share Co.", summary_warnings: [], model: "internal-model",
+    wins: [{ text: "Sessions rose.", metric: "traffic.sessions", warnings: [] }],
+    concerns: [{ text: "Revenue fell 47%.", metric: "x", warnings: ["The figure 47% is not in this report's data."] }],
+    next_steps: [],
+  }).replace(/'/g, "''");
+  sql(`
+    UPDATE tenants SET primary_color = '#c2410c', report_footer = 'Share Agency, hello@share.example'
+    WHERE id = (SELECT tenant_id FROM clients WHERE name = 'Share Co' ORDER BY created_at DESC LIMIT 1);
+    INSERT INTO reports (id, tenant_id, client_id, period_start, period_end, status, sections, data,
+                         insights, pdf, pdf_size)
+    SELECT gen_random_uuid(), tenant_id, id, '2026-03-01', '2026-03-31', 'ready',
+           ARRAY['summary','audit','traffic','tasks','next_month'], '${data}'::jsonb,
+           '${insights}'::jsonb, decode('255044462d312e340a', 'hex'), 9
+    FROM clients WHERE name = 'Share Co' ORDER BY created_at DESC LIMIT 1`);
+
+  await page.goto(`${clientUrl}?tab=reports`);
+  await page.getByRole("button", { name: "Open the 2026-03 report" }).click();
+  await expect(page.getByRole("heading", { name: "Share Co · 2026-03" })).toBeVisible();
+
+  // Staff see every insight, with the flag on the one whose figure is not in the data.
+  await expect(page.getByRole("heading", { name: "Insights" })).toBeVisible();
+  await expect(page.getByText("Revenue fell 47%.")).toBeVisible();
+  await expect(page.getByText(/Check before sharing/)).toBeVisible();
+
+  const [download] = await Promise.all([
+    page.waitForEvent("download"),
+    page.getByRole("button", { name: "Download PDF" }).click(),
+  ]);
+  expect(download.suggestedFilename()).toBe("report-2026-03.pdf");
+
+  await expectNoViolations(page, "the report with its share panel");
+  await page.getByLabel("Link works for").selectOption("30");
+  await page.getByRole("button", { name: "Create a link" }).click();
+  const link = await page.getByLabel("Link", { exact: true }).inputValue();
+  expect(link).toMatch(/\/r\/[\w-]{40,}$/);
+  await expect(page.getByText(/shown once/)).toBeVisible();
+  await expect(page.getByText(/Anyone with the link can read this report until/)).toBeVisible();
+
+  // A visitor with no session, in a fresh browser context.
+  const visitor = await browser.newContext();
+  const shared = await visitor.newPage();
+  const response = await shared.goto(link);
+  expect(response?.status()).toBe(200);
+  await expect(shared.getByRole("heading", { level: 1, name: "Share Co · 2026-03" })).toBeVisible();
+  await expect(shared).toHaveTitle("Monthly report");
+  await expect(shared.getByText("Sessions rose.")).toBeVisible();
+  await expect(shared.getByText("A steady month for Share Co.")).toBeVisible();
+  await expect(shared.getByRole("contentinfo")).toContainText("Share Agency, hello@share.example");
+  const text = (await shared.locator("body").innerText()).toLowerCase();
+  for (const hidden of ["revenue fell", "check before sharing", "internal detail", "marketpilot", "internal-model"]) {
+    expect(text, `the public page must not show "${hidden}"`).not.toContain(hidden);
+  }
+  await expect(shared.locator('meta[name="robots"]')).toHaveAttribute("content", /noindex/);
+  await expectNoViolations(shared, "the shared report");
+  await shared.setViewportSize({ width: 360, height: 800 });
+  await shared.reload();
+  expect(await overflowing(shared), "these reach past the edge at 360 px").toEqual([]);
+
+  const token = link.split("/r/")[1];
+  const pdf = await shared.request.get(`/api/public/reports/${token}/pdf`);
+  expect(pdf.status()).toBe(200);
+  expect(pdf.headers()["content-type"]).toBe("application/pdf");
+  expect((await pdf.body()).subarray(0, 4).toString()).toBe("%PDF");
+
+  // Stopping makes the same address a plain not found.
+  await page.getByRole("button", { name: "Stop sharing" }).click();
+  await page.getByRole("button", { name: "Confirm stop sharing" }).click();
+  await expect(page.getByText("Nobody has a link to this report.")).toBeVisible();
+  // The page streams, so its HTTP status is sent before the API answers; what matters is that it
+  // shows the same plain not-found page for every bad link and none of the report.
+  await shared.goto(link);
+  await expect(shared.getByText("This page could not be found.")).toBeVisible();
+  await expect(shared.getByText("Share Co")).toHaveCount(0);
+  await shared.goto(link.replace(token, "not-a-real-token"));
+  await expect(shared.getByText("This page could not be found.")).toBeVisible();
+  expect((await shared.request.get(`/api/public/reports/${token}/pdf`)).status()).toBe(404);
+  await visitor.close();
+});

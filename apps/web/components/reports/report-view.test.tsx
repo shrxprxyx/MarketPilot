@@ -35,11 +35,16 @@ const data: Partial<Snapshot> = {
 };
 
 let result: { data?: ReportDetail; isLoading: boolean; isError: boolean };
-vi.mock("@/lib/queries/reports", () => ({ useReport: () => result }));
+vi.mock("@/lib/queries/reports", () => ({
+  useReport: () => result,
+  useShareReport: () => ({ mutateAsync: vi.fn(), isPending: false }),
+  useRevokeShare: () => ({ mutateAsync: vi.fn(), isPending: false }),
+}));
 
 const detail = (over: Partial<ReportDetail> = {}): ReportDetail => ({
   id: "r1", client_id: "c1", period_start: "2026-03-01", period_end: "2026-03-31", status: "ready",
-  sections: [], job_id: null, created_by: null, created_at: "2026-04-02T10:00:00Z", data, ...over,
+  sections: [], job_id: null, created_by: null, created_at: "2026-04-02T10:00:00Z", data, insights: null, pdf_size: null,
+  share_expires_at: null, ...over,
 });
 
 // A label also appears inside a chart; the row is the list item that holds it.

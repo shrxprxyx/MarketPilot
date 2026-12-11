@@ -74,6 +74,14 @@ export async function apiFetchText(
   return { text: await res.text(), filename: named?.[1] ?? null };
 }
 
+/** A binary answer, such as a PDF, with the name the API gave it (if any). */
+export async function apiFetchBlob(path: string): Promise<{ blob: Blob; filename: string | null }> {
+  const res = await authed(path);
+  if (!res.ok) throw await parseProblem(res);
+  const named = /filename="([^"]+)"/.exec(res.headers.get("content-disposition") ?? "");
+  return { blob: await res.blob(), filename: named?.[1] ?? null };
+}
+
 export async function signIn(
   path: "login" | "register" | "accept-invite",
   body: object,

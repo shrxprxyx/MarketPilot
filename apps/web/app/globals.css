@@ -106,3 +106,17 @@
     cursor: pointer;
   }
 }
+
+/* A report read outside the app (a share link): light, and it prints as it looks. The tenant's
+   colour is set on the element as --primary, which the charts and rules use. */
+.report-light {
+  color-scheme: light;
+  --background: oklch(1 0 0);
+  --foreground: oklch(0.2 0.01 275);
+  --primary: oklch(0.3 0.04 260);
+  --muted-foreground: oklch(0.45 0.01 275);
+  --border: oklch(0.9 0.004 275);
+  --destructive: oklch(0.55 0.2 27);
+  background-color: var(--background);
+  color: var(--foreground);
+}

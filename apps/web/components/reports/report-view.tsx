@@ -2,14 +2,18 @@
 
 import { ArrowDown, ArrowUp, Minus } from "lucide-react";
 import { BarPairs, LineChart } from "@/components/reports/charts";
+import { Insights } from "@/components/reports/insights";
+import { ReportActions } from "@/components/reports/report-actions";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
+import { useSession } from "@/lib/auth/session-store";
 import { useReport } from "@/lib/queries/reports";
 import {
   describeChange,
   formatValue,
   type Delta,
   type Kind,
+  type ReportInsights,
   type Snapshot,
 } from "@/lib/reports-snapshot";
 
@@ -99,7 +103,9 @@ function Partial({ show, what }: { show: boolean; what: string }) {
   ) : null;
 }
 
-export function SnapshotView({ data }: { data: Partial<Snapshot> }) {
+export function SnapshotView({
+  data, insights,
+}: { data: Partial<Snapshot>; insights?: ReportInsights | null }) {
   const tasks = data.tasks;
   return (
     <div className="flex flex-col gap-10">
@@ -123,6 +129,8 @@ export function SnapshotView({ data }: { data: Partial<Snapshot> }) {
           )}
         </Section>
       )}
+
+      {insights && <Insights insights={insights} />}
 
       {data.audit && (
         <Section id="audit" title="Audit score trend">
@@ -280,6 +288,7 @@ export function SnapshotView({ data }: { data: Partial<Snapshot> }) {
 
 export function ReportView({ reportId, onBack }: { reportId: string; onBack: () => void }) {
   const report = useReport(reportId);
+  const role = useSession((s) => s.me?.role);
   const r = report.data;
   return (
     <div className="flex flex-col gap-8">
@@ -314,7 +323,8 @@ export function ReportView({ reportId, onBack }: { reportId: string; onBack: () 
               The numbers are saved as they were then.
             </p>
           </header>
-          <SnapshotView data={r.data} />
+          <ReportActions report={r} canShare={role === "admin" || role === "manager"} />
+          <SnapshotView data={r.data} insights={r.insights} />
         </>
       )}
     </div>

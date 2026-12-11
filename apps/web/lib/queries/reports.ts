@@ -3,7 +3,7 @@ import { useState } from "react";
 import { apiFetch } from "@/lib/api/client";
 import { newKey, waitForJob, type GenerationProgress } from "@/lib/api/job-wait";
 import { ApiError } from "@/lib/api/problem";
-import type { Snapshot } from "@/lib/reports-snapshot";
+import type { ReportInsights, Snapshot } from "@/lib/reports-snapshot";
 
 /** The sections a report can hold, in the order the report shows them. */
 export const REPORT_SECTIONS = [
@@ -49,7 +49,12 @@ export function useReports(clientId: string) {
   });
 }
 
-export type ReportDetail = ReportSummary & { data: Partial<Snapshot> };
+export type ReportDetail = ReportSummary & {
+  data: Partial<Snapshot>;
+  insights: ReportInsights | null;
+  pdf_size: number | null;
+  share_expires_at: string | null;
+};
 
 /** One report with its snapshot. A report still being built is asked for again until it is done. */
 export function useReport(reportId: string | null) {
@@ -104,6 +109,27 @@ export function useGenerateReport(clientId: string) {
   const cancel = () =>
     jobId ? apiFetch(`/jobs/${jobId}`, { method: "DELETE" }) : Promise.resolve(null);
   return { ...mutation, progress, cancel };
+}
+
+/** A new share link. The address is in this answer only: the API keeps a hash of it. */
+export function useShareReport(reportId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (expiresInDays: number) =>
+      apiFetch<{ url: string; expires_at: string }>(`/reports/${reportId}/share`, {
+        method: "POST",
+        body: JSON.stringify({ expires_in_days: expiresInDays }),
+      }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["report", reportId] }),
+  });
+}
+
+export function useRevokeShare(reportId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () => apiFetch(`/reports/${reportId}/share`, { method: "DELETE" }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["report", reportId] }),
+  });
 }
 
 export function useDeleteReport(clientId: string) {

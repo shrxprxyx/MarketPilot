@@ -53,6 +53,31 @@ export type Snapshot = {
   };
 };
 
+/** The AI insights of a report. Staff see every one with its flags; a share link carries only the
+ * insights whose figures were found in the snapshot, with no flags and no `summary_warnings`. */
+export type Insight = { text: string; metric: string; warnings?: string[] };
+export type ReportInsights = {
+  summary: string | null;
+  summary_warnings?: string[];
+  wins: Insight[];
+  concerns: Insight[];
+  next_steps: Insight[];
+};
+
+/** What a share link returns (apps/api/app/api/v1/public_reports.py). */
+export type PublicReport = {
+  period_start: string;
+  period_end: string;
+  data: Partial<Snapshot>;
+  insights: ReportInsights | null;
+  branding: {
+    name: string;
+    logo_url: string | null;
+    primary_color: string | null;
+    report_footer: string | null;
+  };
+};
+
 /** How a metric's numbers are written. "rate" values are already percents (7.5 means 7.5%). */
 export type Kind = "count" | "rate" | "share" | "hours" | "score";
 
