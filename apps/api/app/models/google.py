@@ -14,9 +14,10 @@ NEEDS_RECONNECT = "needs_reconnect"
 
 
 class Integration(UUIDMixin, TimestampMixin, Base):
-    """A third-party account the agency connected (FR-AUD-12, 13). `config_enc` is the Fernet-
-    encrypted JSON of its tokens; it is never returned by the API or written to logs. `status` is
-    "needs_reconnect" once Google rejects the refresh token (risk R-03)."""
+    """A third-party account the agency connected (FR-AUD-12, 13, FR-INT-01 to 05). `config_enc`
+    is the Fernet-encrypted JSON of its credentials; it is never returned by the API or written to
+    logs. `status` is "needs_reconnect" once the provider rejects them (risk R-03). The provider
+    is validated in code (Google by its own flow, the rest by app.integrations)."""
 
     __tablename__ = "integrations"
     __table_args__ = (UniqueConstraint("tenant_id", "provider"),)
@@ -26,6 +27,9 @@ class Integration(UUIDMixin, TimestampMixin, Base):
     )
     provider: Mapped[str] = mapped_column(String(20), nullable=False)
     email: Mapped[str | None] = mapped_column(String(320), nullable=True)
+    # What a list shows for a connection without opening its secrets (the site host for
+    # WordPress, the account name for Trello). Google keeps using `email`.
+    label: Mapped[str | None] = mapped_column(String(320), nullable=True)
     scopes: Mapped[str] = mapped_column(String(1000), nullable=False)  # space-separated
     config_enc: Mapped[str] = mapped_column(Text, nullable=False)
     status: Mapped[str] = mapped_column(String(20), server_default=CONNECTED, nullable=False)
