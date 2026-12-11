@@ -42,6 +42,13 @@ class IntegrationError(Exception):
         self.message = message
 
 
+class UnknownProvider(IntegrationError):
+    """No such integration here (Google has its own routes)."""
+
+    def __init__(self) -> None:
+        super().__init__("Unknown integration.")
+
+
 class Provider(Protocol):
     name: ClassVar[str]
     credentials: ClassVar[type[BaseModel]]
@@ -58,7 +65,7 @@ PROVIDERS: dict[str, Provider] = {}
 def _provider(name: str) -> Provider:
     provider = PROVIDERS.get(name)
     if provider is None:
-        raise IntegrationError("Unknown integration.")
+        raise UnknownProvider
     return provider
 
 
