@@ -16,7 +16,10 @@ from app.core.errors import ProblemException
 from app.core.rate_limit import rate_limit
 from app.core.request import client_ip
 from app.db.session import get_db
-from app.integrations import service
+from app.integrations import (
+    service,
+    trello,  # noqa: F401  (registers Trello as a provider)
+)
 from app.integrations.service import (
     IntegrationError,
     NotConnected,
