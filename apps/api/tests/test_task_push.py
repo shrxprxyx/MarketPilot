@@ -1,32 +1,36 @@
-"""FR-STR-05: pushing a strategy's tasks to the board is idempotent, linked both ways, and
-safe against a double click. The strategy rows are inserted directly."""
+"""Sending one card to Trello (Part 7c): who may, what the card says, that asking again never makes
+a second card, and what is shown and kept when Trello says no. Trello is a stub; the database is
+real, so the link, the audit row and the tenant checks are the real ones."""
 
 import asyncio
-from concurrent.futures import ThreadPoolExecutor
-from datetime import date
-from decimal import Decimal
+import json
+from collections.abc import Iterator
 from typing import Any
 from uuid import UUID
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import select, text
+from sqlalchemy import text
 
 import app.db.engine as db_engine
 from app.auth.jwt import create_access_token
 from app.auth.password import hash_password
 from app.db.rls import set_rls_context
+from app.integrations import service
+from app.integrations.trello import Trello
 from app.main import app
 from app.models.membership import Membership
-from app.models.strategy import Strategy
-from app.models.strategy_task import StrategyTask
 from app.models.user import User
 
 client = TestClient(app, raise_server_exceptions=False)
 
-_ADMIN = {"email": "push-admin@example.com", "password": "pushpass12345", "tenant_name": "Push Co"}
-_OTHER = {"email": "push-other@example.com", "password": "pushother12345", "tenant_name": "Push B"}
-MONTH = "2028-05"
+_ADMIN = {"email": "tp-admin@example.com", "password": "tppass12345678", "tenant_name": "TP Co"}
+_OTHER = {"email": "tp-other@example.com", "password": "tpother12345678", "tenant_name": "TP B"}
+EMAILS = ("tp-admin", "tp-other", "tp-manager", "tp-member")
+KEY, TOKEN, SECRET = "k3yk3yk3y", "t0k3nt0k3n", "echoed-body-secret"
+TRELLO = {"api_key": KEY, "token": TOKEN}
+CARD_URL = "https://trello.com/c/AbCd1234"
 
 
 def _auth(token: str) -> dict[str, str]:
@@ -42,196 +46,282 @@ def _register(creds: dict[str, str]) -> str:
     return str(r.json()["access_token"])
 
 
-@pytest.fixture(scope="module", autouse=True)
-def _cleanup() -> None:
-    async def _delete() -> None:
-        async with db_engine.AsyncSessionLocal() as session:
-            await session.execute(text("DELETE FROM tenants WHERE slug IN ('push-co', 'push-b')"))
-            await session.execute(
-                text(
-                    "DELETE FROM users WHERE email IN ('push-admin@example.com', "
-                    "'push-other@example.com', 'push-member@example.com')"
-                )
-            )
-            await session.commit()
-
-    asyncio.run(_delete())
-
-
-@pytest.fixture(scope="module")
-def admin_token() -> str:
-    return _register(_ADMIN)
-
-
-@pytest.fixture(scope="module")
-def other_token() -> str:
-    return _register(_OTHER)
-
-
-@pytest.fixture(scope="module")
-def tenant_id(admin_token: str) -> UUID:
-    return UUID(client.get("/api/v1/me", headers=_auth(admin_token)).json()["tenant_id"])
-
-
-@pytest.fixture(scope="module")
-def member_token(tenant_id: UUID) -> str:
+def _user(tenant_id: UUID, name: str, role: str) -> str:
     async def _make() -> str:
         async with db_engine.AsyncSessionLocal() as s:
-            user = User(
-                email="push-member@example.com", hashed_password=hash_password("x-pass-1234")
-            )
+            user = User(email=f"{name}@example.com", hashed_password=hash_password("x-pass-1234"))
             s.add(user)
             await s.flush()
             await set_rls_context(s, tenant_id=tenant_id, user_id=user.id)
-            s.add(Membership(user_id=user.id, tenant_id=tenant_id, role="member"))
+            s.add(Membership(user_id=user.id, tenant_id=tenant_id, role=role))
             await s.commit()
-            return create_access_token(user.id, tenant_id, "member")
+            return create_access_token(user.id, tenant_id, role)
 
     return asyncio.run(_make())
 
 
+def _sql(tenant_id: UUID, statement: str, **params: Any) -> list[Any]:
+    async def _go() -> list[Any]:
+        async with db_engine.AsyncSessionLocal() as s:
+            await set_rls_context(s, tenant_id=tenant_id)
+            result = await s.execute(text(statement), params)
+            rows = list(result.all()) if result.returns_rows else []
+            await s.commit()
+            return rows
+
+    return asyncio.run(_go())
+
+
 @pytest.fixture(scope="module")
-def client_id(admin_token: str) -> str:
-    r = client.post("/api/v1/clients", json={"name": "Push Client"}, headers=_auth(admin_token))
+def _cleanup() -> Iterator[None]:
+    async def _delete() -> None:
+        async with db_engine.AsyncSessionLocal() as session:
+            await session.execute(text("DELETE FROM tenants WHERE name IN ('TP Co', 'TP B')"))
+            emails = ", ".join(f"'{e}@example.com'" for e in EMAILS)
+            await session.execute(text(f"DELETE FROM users WHERE email IN ({emails})"))
+            await session.commit()
+
+    asyncio.run(_delete())
+    yield
+    asyncio.run(_delete())
+
+
+@pytest.fixture(scope="module")
+def admin(_cleanup: None) -> str:
+    return _register(_ADMIN)
+
+
+@pytest.fixture(scope="module")
+def other(_cleanup: None) -> str:
+    return _register(_OTHER)
+
+
+@pytest.fixture(scope="module")
+def tenant_id(admin: str) -> UUID:
+    return UUID(client.get("/api/v1/me", headers=_auth(admin)).json()["tenant_id"])
+
+
+@pytest.fixture(scope="module")
+def manager(tenant_id: UUID) -> str:
+    return _user(tenant_id, "tp-manager", "manager")
+
+
+@pytest.fixture(scope="module")
+def member(tenant_id: UUID) -> str:
+    return _user(tenant_id, "tp-member", "member")
+
+
+@pytest.fixture(scope="module")
+def client_id(admin: str) -> str:
+    r = client.post("/api/v1/clients", json={"name": "TP Client"}, headers=_auth(admin))
     assert r.status_code == 201, r.text
     return str(r.json()["id"])
 
 
-def _seed(tenant_id: UUID, client_id: str, *, status: str, version: int) -> UUID:
-    """A strategy of three tasks: the second waits for the first, the third for both."""
+class TrelloStub:
+    """A stub Trello that keeps its cards, and can be told to answer the next card with a status."""
 
-    async def _go() -> UUID:
-        async with db_engine.AsyncSessionLocal() as s:
-            await set_rls_context(s, tenant_id=tenant_id)
-            strategy = Strategy(
-                tenant_id=tenant_id, client_id=UUID(client_id), month=MONTH, version=version,
-                status=status, plan={}, provider="openai", model_used="m", sources=[],
-                tokens_in=1, tokens_out=1,
+    def __init__(self) -> None:
+        self.cards: list[dict[str, Any]] = []
+        self.requests: list[httpx.Request] = []
+        self.fail_next: int | None = None
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        self.requests.append(request)
+        route = (request.method, request.url.path)
+        if route == ("GET", "/1/members/me"):
+            return httpx.Response(200, json={"username": "agency"})
+        if route == ("GET", "/1/members/me/boards"):
+            return httpx.Response(200, json=[{"id": "b1", "name": "Launch"}])
+        if route == ("GET", "/1/boards/b1/lists"):
+            return httpx.Response(200, json=[{"id": "l1", "name": "To do"}])
+        if route == ("POST", "/1/cards"):
+            if self.fail_next:
+                status, self.fail_next = self.fail_next, None
+                return httpx.Response(status, text=SECRET)
+            card = json.loads(request.content)
+            self.cards.append(card)
+            return httpx.Response(
+                200, json={"id": f"c{len(self.cards)}", "shortUrl": f"{CARD_URL}{len(self.cards)}"}
             )
-            s.add(strategy)
-            await s.flush()
-            for i, deps in enumerate([[], [0], [0, 1]]):
-                s.add(
-                    StrategyTask(
-                        tenant_id=tenant_id, strategy_id=strategy.id, client_id=UUID(client_id),
-                        position=i, title=f"Step {i}", description=f"Do step {i}.",
-                        priority="p2", effort_hours=Decimal("2.5"), suggested_role="member",
-                        due_date=date(2028, 5, 10 + i), depends_on=deps,
-                    )
-                )
-            await s.commit()
-            return strategy.id
-
-    return asyncio.run(_go())
+        return httpx.Response(404, text=SECRET)
 
 
-def _push(token: str, strategy_id: UUID) -> Any:
-    return client.post(f"/api/v1/strategies/{strategy_id}/push-tasks", headers=_auth(token))
+async def _allow(url: str) -> None:
+    return None
 
 
-def _cards(token: str, strategy_id: UUID) -> list[dict[str, Any]]:
-    r = client.get("/api/v1/tasks", params={"strategy_id": str(strategy_id)}, headers=_auth(token))
-    return list(r.json()["items"])
+@pytest.fixture
+def trello(monkeypatch: pytest.MonkeyPatch) -> TrelloStub:
+    stub = TrelloStub()
+    monkeypatch.setitem(
+        service.PROVIDERS, "trello", Trello(transport=httpx.MockTransport(stub), check=_allow)
+    )
+    return stub
 
 
-def _links(tenant_id: UUID, strategy_id: UUID) -> list[tuple[UUID, UUID | None]]:
-    async def _go() -> list[tuple[UUID, UUID | None]]:
-        async with db_engine.AsyncSessionLocal() as s:
-            await set_rls_context(s, tenant_id=tenant_id)
-            rows = await s.execute(
-                select(StrategyTask.id, StrategyTask.task_id)
-                .where(StrategyTask.strategy_id == strategy_id)
-                .order_by(StrategyTask.position)
-            )
-            return [(a, b) for a, b in rows.all()]
-
-    return asyncio.run(_go())
+@pytest.fixture(autouse=True)
+def _clean_state(tenant_id: UUID) -> Iterator[None]:
+    for statement in ("DELETE FROM integrations", "DELETE FROM tasks"):
+        _sql(tenant_id, statement)
+    yield
+    for statement in ("DELETE FROM integrations", "DELETE FROM tasks"):
+        _sql(tenant_id, statement)
 
 
-def test_pushing_creates_a_card_per_task_linked_both_ways(
-    admin_token: str, tenant_id: UUID, client_id: str
+@pytest.fixture
+def connected(trello: TrelloStub, admin: str) -> TrelloStub:
+    r = client.post("/api/v1/integrations/trello", json=TRELLO, headers=_auth(admin))
+    assert r.status_code == 201, r.text
+    trello.requests.clear()
+    return trello
+
+
+def _card(token: str, client_id: str, **over: Any) -> str:
+    body = {"client_id": client_id, "title": "Write the launch post", "priority": "p1",
+            "description": "Do after: 2", "due_date": "2026-12-20", **over}
+    r = client.post("/api/v1/tasks", json=body, headers=_auth(token))
+    assert r.status_code == 201, r.text
+    return str(r.json()["id"])
+
+
+def _push(token: str, task: str, target: str = "l1", provider: str = "trello") -> Any:
+    return client.post(
+        f"/api/v1/tasks/{task}/push", json={"provider": provider, "target": target},
+        headers=_auth(token),
+    )
+
+
+# ---------- the pickers ----------
+
+
+def test_the_boards_and_a_boards_lists_are_offered_to_choose_from(
+    connected: TrelloStub, admin: str
 ) -> None:
-    sid = _seed(tenant_id, client_id, status="draft", version=1)
-    r = _push(admin_token, sid)
-    assert r.status_code == 200 and r.json() == {"created": 3, "skipped": 0}
-    cards = _cards(admin_token, sid)
-    assert [c["title"] for c in cards] == ["Step 0", "Step 1", "Step 2"]
-    assert all(c["status"] == "todo" and c["strategy_id"] == str(sid) for c in cards)
-    assert all(c["priority"] == "p2" and c["effort_hours"] == 2.5 for c in cards)
-    assert cards[2]["due_date"] == "2028-05-12" and cards[0]["assignee_id"] is None
-    links = _links(tenant_id, sid)
-    assert [str(task_id) for _, task_id in links] == [c["id"] for c in cards]
-    assert [str(c["strategy_task_id"]) for c in cards] == [str(a) for a, _ in links]
+    boards = client.get("/api/v1/integrations/trello/boards", headers=_auth(admin))
+    assert boards.json() == [{"id": "b1", "name": "Launch"}]
+    lists = client.get("/api/v1/integrations/trello/boards/b1/lists", headers=_auth(admin))
+    assert lists.json() == [{"id": "l1", "name": "To do"}]
 
 
-def test_the_role_and_the_dependencies_go_into_the_description(
-    admin_token: str, tenant_id: UUID, client_id: str
+def test_a_board_id_that_is_not_an_id_is_never_sent_to_trello(
+    connected: TrelloStub, admin: str
 ) -> None:
-    sid = _seed(tenant_id, client_id, status="approved", version=2)
-    assert _push(admin_token, sid).status_code == 200
-    cards = _cards(admin_token, sid)
-    assert "Do step 0." in cards[0]["description"]
-    assert "Suggested role: member" in cards[0]["description"]
-    assert "Do after" not in cards[0]["description"]
-    assert "Do after: Step 0; Step 1" in cards[2]["description"]
+    r = client.get("/api/v1/integrations/trello/boards/b1%3Fx=1/lists", headers=_auth(admin))
+    assert r.status_code == 502 and connected.requests == []
 
 
-def test_pushing_again_creates_nothing(
-    admin_token: str, tenant_id: UUID, client_id: str
+# ---------- one card ----------
+
+
+def test_pushing_a_card_makes_one_trello_card_and_keeps_the_link(
+    connected: TrelloStub, admin: str, client_id: str, tenant_id: UUID
 ) -> None:
-    sid = _seed(tenant_id, client_id, status="draft", version=3)
-    _push(admin_token, sid)
-    again = _push(admin_token, sid)
-    assert again.json() == {"created": 0, "skipped": 3}
-    assert len(_cards(admin_token, sid)) == 3
+    task = _card(admin, client_id)
+    r = _push(admin, task)
+    assert r.status_code == 200, r.text
+    assert r.json() == {"status": "pushed", "provider": "trello", "external_url": f"{CARD_URL}1"}
+    (card,) = connected.cards
+    assert card["idList"] == "l1" and card["name"] == "Write the launch post"
+    assert card["due"] == "2026-12-20T12:00:00.000Z"
+    assert card["desc"].startswith("P1\n\nDo after: 2\n\nOpen in MarketPilot: ")
+    assert f"/board?client_id={client_id}" in card["desc"]
+    rows = _sql(tenant_id, "SELECT provider, external_id, target FROM task_external_links")
+    assert [tuple(x) for x in rows] == [("trello", "c1", "l1")]
+    audit = _sql(
+        tenant_id, "SELECT metadata FROM audit_log WHERE action = 'task.pushed' AND entity_id = :t",
+        t=UUID(task),
+    )
+    assert audit[0][0] == {"provider": "trello", "pushed": 1, "already": 0, "failed": 0}
 
 
-def test_a_deleted_card_is_made_again_on_the_next_push(
-    admin_token: str, tenant_id: UUID, client_id: str
+def test_a_card_without_a_due_date_sends_none(
+    connected: TrelloStub, admin: str, client_id: str
 ) -> None:
-    sid = _seed(tenant_id, client_id, status="draft", version=4)
-    _push(admin_token, sid)
-    gone = _cards(admin_token, sid)[1]
-    deleted = client.delete(f"/api/v1/tasks/{gone['id']}", headers=_auth(admin_token))
-    assert deleted.status_code == 204
-    assert [task_id is None for _, task_id in _links(tenant_id, sid)] == [False, True, False]
-    assert _push(admin_token, sid).json() == {"created": 1, "skipped": 2}
-    assert len(_cards(admin_token, sid)) == 3
+    _push(admin, _card(admin, client_id, due_date=None))
+    assert "due" not in connected.cards[0]
 
 
-def test_two_pushes_at_once_make_one_set_of_cards(
-    admin_token: str, tenant_id: UUID, client_id: str
+def test_pushing_again_reports_the_link_and_makes_no_second_card(
+    connected: TrelloStub, admin: str, client_id: str, tenant_id: UUID
 ) -> None:
-    sid = _seed(tenant_id, client_id, status="draft", version=5)
-    with ThreadPoolExecutor(max_workers=2) as pool:
-        results = list(pool.map(lambda _: _push(admin_token, sid), range(2)))
-    assert [r.status_code for r in results] == [200, 200]
-    assert sorted(r.json()["created"] for r in results) == [0, 3]
-    assert len(_cards(admin_token, sid)) == 3
+    task = _card(admin, client_id)
+    _push(admin, task)
+    again = _push(admin, task, target="other")
+    assert again.json() == {
+        "status": "already", "provider": "trello", "external_url": f"{CARD_URL}1"
+    }
+    assert len(connected.cards) == 1
+    assert _sql(tenant_id, "SELECT count(*) FROM task_external_links")[0][0] == 1
+    pushes = _sql(
+        tenant_id, "SELECT count(*) FROM audit_log WHERE action = 'task.pushed' AND entity_id = :t",
+        t=UUID(task),
+    )
+    assert pushes[0][0] == 1
 
 
-def test_a_superseded_version_is_refused(
-    admin_token: str, tenant_id: UUID, client_id: str
+def test_a_card_trello_refuses_leaves_no_link_and_can_be_sent_again(
+    connected: TrelloStub, admin: str, client_id: str, tenant_id: UUID
 ) -> None:
-    sid = _seed(tenant_id, client_id, status="superseded", version=6)
-    assert _push(admin_token, sid).status_code == 409
-    assert _cards(admin_token, sid) == []
+    task = _card(admin, client_id)
+    connected.fail_next = 500
+    r = _push(admin, task)
+    assert r.status_code == 502 and "answered with an error (500)" in r.text
+    assert SECRET not in r.text and KEY not in r.text and TOKEN not in r.text
+    assert _sql(tenant_id, "SELECT count(*) FROM task_external_links")[0][0] == 0
+    assert _push(admin, task).json()["status"] == "pushed"
+    assert len(connected.cards) == 1
 
 
-def test_a_member_gets_403_and_another_tenant_404(
-    admin_token: str, member_token: str, other_token: str, tenant_id: UUID, client_id: str
+def test_a_list_trello_cannot_find_is_a_422_not_a_server_error(
+    connected: TrelloStub, admin: str, client_id: str
 ) -> None:
-    sid = _seed(tenant_id, client_id, status="draft", version=7)
-    assert _push(member_token, sid).status_code == 403
-    assert _push(other_token, sid).status_code == 404
-    assert _cards(admin_token, sid) == []
+    connected.fail_next = 404
+    r = _push(admin, _card(admin, client_id))
+    assert r.status_code == 422 and "could not find that board or list" in r.text
 
 
-def test_the_push_is_audited_with_its_counts(
-    admin_token: str, tenant_id: UUID, client_id: str
+# ---------- who and what ----------
+
+
+def test_pushing_without_trello_connected_is_a_clear_409(
+    trello: TrelloStub, admin: str, client_id: str
 ) -> None:
-    sid = _seed(tenant_id, client_id, status="draft", version=8)
-    _push(admin_token, sid)
-    log = client.get("/api/v1/audit-log?action=strategy.tasks_pushed", headers=_auth(admin_token))
-    row = next(r for r in log.json()["items"] if r["entity_id"] == str(sid))
-    assert row["meta"] == {"created": 3, "skipped": 0}
+    r = _push(admin, _card(admin, client_id))
+    assert r.status_code == 409 and "Connect Trello" in r.text and trello.requests == []
+
+
+def test_a_manager_may_push_and_a_member_may_not(
+    connected: TrelloStub, admin: str, manager: str, member: str, client_id: str
+) -> None:
+    task = _card(admin, client_id)
+    assert _push(member, task).status_code == 403
+    assert connected.cards == []
+    assert _push(manager, task).status_code == 200
+    boards = client.get("/api/v1/integrations/trello/boards", headers=_auth(member))
+    assert boards.status_code == 403
+
+
+@pytest.mark.parametrize(
+    "body",
+    [{"provider": "asana", "target": "l1"}, {"provider": "trello", "target": "l1/../x"},
+     {"provider": "trello", "target": ""}, {"provider": "trello"}],
+)
+def test_a_provider_or_target_that_is_not_valid_is_a_422(
+    connected: TrelloStub, admin: str, client_id: str, body: dict[str, str]
+) -> None:
+    task = _card(admin, client_id)
+    r = client.post(f"/api/v1/tasks/{task}/push", json=body, headers=_auth(admin))
+    assert r.status_code == 422 and connected.requests == []
+
+
+def test_another_tenant_cannot_push_a_card_it_does_not_own(
+    connected: TrelloStub, admin: str, other: str, client_id: str
+) -> None:
+    task = _card(admin, client_id)
+    assert _push(other, task).status_code == 404
+    assert connected.cards == []
+
+
+def test_an_unknown_card_is_a_404(connected: TrelloStub, admin: str) -> None:
+    assert _push(admin, "00000000-0000-0000-0000-000000000000").status_code == 404

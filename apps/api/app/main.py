@@ -34,6 +34,7 @@ from app.api.v1 import (
     strategies,
     strategy_items,
     task_comments,
+    task_push,
     tasks,
     tenant,
 )
@@ -90,6 +91,7 @@ app.include_router(analytics.router, prefix="/api/v1")
 app.include_router(reports.router, prefix="/api/v1")
 app.include_router(public_reports.router, prefix="/api/v1")
 app.include_router(integrations.router, prefix="/api/v1")
+app.include_router(task_push.router, prefix="/api/v1")
 app.include_router(task_comments.router, prefix="/api/v1")
 app.include_router(notifications.router, prefix="/api/v1")
 app.include_router(content.router, prefix="/api/v1")
