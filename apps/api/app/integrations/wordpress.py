@@ -65,6 +65,7 @@ class Post:
     link: str
     status: str
     edit_url: str
+    kept_meta: frozenset[str] | None = None  # meta keys the site says it saved, if it says
 
 
 def _reason(status: int, what: str) -> ProviderError:
@@ -128,9 +129,13 @@ class WordPressClient:
         if not isinstance(data, dict) or "id" not in data:
             raise ProviderError("The site did not answer like WordPress.", rejected=False)
         post_id = int(data["id"])
+        # A site that has registered no meta answers `[]`; one that says nothing is not judged.
+        saved = data.get("meta")
+        kept = None if saved is None else frozenset(saved if isinstance(saved, dict) else ())
         return Post(
             id=post_id, link=str(data.get("link", "")), status=str(data.get("status", "")),
             edit_url=f"{self._origin}/wp-admin/post.php?post={post_id}&action=edit",
+            kept_meta=kept,
         )
 
     async def find_post(self, slug: str) -> Post | None:
@@ -176,7 +181,7 @@ class WordPressClient:
             if all(meta != earlier for _, earlier in tries):
                 tries.append((plugins, meta))
         refused: ProviderError | None = None
-        for index, (plugins, meta) in enumerate(tries):
+        for plugins, meta in tries:
             try:
                 post = await self.create_post(
                     title=title, content=render_fragment(body), status=status, slug=slug,
@@ -188,8 +193,14 @@ class WordPressClient:
                     raise
                 refused = exc
                 continue
-            lost = [name for name in fields if name not in plugins]
-            return post, [SEO_WARNING.format(names=", ".join(lost))] if index and lost else []
+            # A site may also take the request and quietly keep none of the fields, so what it
+            # says it saved counts, not only what it did not refuse.
+            lost = [
+                name for name in fields
+                if name not in plugins
+                or (post.kept_meta is not None and not post.kept_meta.issuperset(fields[name]))
+            ]
+            return post, [SEO_WARNING.format(names=", ".join(lost))] if lost else []
         assert refused is not None
         raise refused
 

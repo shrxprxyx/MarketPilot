@@ -314,6 +314,21 @@ async def test_a_site_that_takes_no_seo_field_still_gets_the_post_with_the_excer
     assert len(warnings) == 1 and "Yoast SEO, Rank Math" in warnings[0]
 
 
+async def test_a_site_that_quietly_keeps_no_seo_field_gets_the_warning() -> None:
+    """A real site ignores meta no plugin registered, answering 201 with `meta` empty."""
+    site = Site({LOOKUP: [], POSTS: httpx.Response(201, json={**CREATED, "meta": []})})
+    post, warnings = await publish(site)
+    assert post.id == 90 and len(sent(site)) == 1
+    assert len(warnings) == 1 and "Yoast SEO, Rank Math" in warnings[0]
+
+
+async def test_a_site_that_says_it_kept_the_fields_gets_no_warning() -> None:
+    kept = {"_yoast_wpseo_title": "Hello", "_yoast_wpseo_metadesc": "A short description.",
+            "rank_math_title": "Hello", "rank_math_description": "A short description."}
+    site = Site({LOOKUP: [], POSTS: httpx.Response(201, json={**CREATED, "meta": kept})})
+    assert (await publish(site))[1] == []
+
+
 async def test_only_a_400_is_retried_anything_else_stops_at_the_first_post() -> None:
     for status in (401, 500, 429):
         site = Site({LOOKUP: [], POSTS: httpx.Response(status, json={"message": SECRET})})
