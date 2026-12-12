@@ -126,7 +126,7 @@ async def test_a_user_who_cannot_write_posts_is_refused() -> None:
     ("answer", "reason", "rejected"),
     [
         (httpx.Response(401, json={"message": SECRET}), "rejected the username", True),
-        (httpx.Response(403, text=SECRET), "rejected the username", True),
+        (httpx.Response(403, text=SECRET), "did not allow this user to sign in", True),
         (httpx.Response(404, text=SECRET), "No WordPress REST API", True),
         (httpx.Response(500, text=SECRET), "answered with an error (500)", False),
         (httpx.Response(429, text=SECRET), "refused to sign in (429)", False),
@@ -233,8 +233,8 @@ async def test_a_post_is_created_with_only_what_was_given() -> None:
 
 @pytest.mark.parametrize(
     ("status", "reason"),
-    [(401, "rejected the username"), (400, "refused to create the post (400)"),
-     (502, "answered with an error (502)")],
+    [(401, "rejected the username"), (403, "did not allow this user to create the post"),
+     (400, "refused to create the post (400)"), (502, "answered with an error (502)")],
 )
 async def test_a_refused_post_says_the_status_and_never_the_body(status: int, reason: str) -> None:
     answer = httpx.Response(status, json={"message": SECRET})

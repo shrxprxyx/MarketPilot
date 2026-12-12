@@ -69,8 +69,10 @@ class Post:
 
 def _reason(status: int, what: str) -> ProviderError:
     """The reason for a status the site answered with; never anything from its body."""
-    if status in (401, 403):
+    if status == 401:
         return ProviderError("WordPress rejected the username or application password.")
+    if status == 403:  # signed in, but this user may not do it (a Contributor publishing)
+        return ProviderError(f"WordPress did not allow this user to {what}.")
     if status == 404:
         return ProviderError("No WordPress REST API was found at this address.")
     if status >= 500:
