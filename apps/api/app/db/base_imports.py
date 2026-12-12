@@ -27,6 +27,7 @@ from app.models.strategy import Strategy  # noqa: F401
 from app.models.strategy_task import StrategyTask  # noqa: F401
 from app.models.task import Task  # noqa: F401
 from app.models.task_comment import TaskComment  # noqa: F401
+from app.models.task_external_link import TaskExternalLink  # noqa: F401
 from app.models.task_model_route import TaskModelRoute  # noqa: F401
 from app.models.tenant import Tenant  # noqa: F401
 from app.models.usage_log import UsageLog  # noqa: F401

@@ -1,5 +1,6 @@
 """DB-level tenant isolation for the Phase 5 tables (FR-TEN-05, SRS §11): tasks,
-task_comments, notifications and reports. Later parts of the phase add their tables to `_row`.
+task_comments, notifications, reports and task_external_links. Later parts of the phase add
+their tables to `_row`.
 Like the Phase 2 file, these run as the non-owner app_user with FORCE RLS, so only the database
 policy can be what refuses a row."""
 import uuid
@@ -21,6 +22,7 @@ from app.models.notification import Notification
 from app.models.report import Report
 from app.models.task import Task
 from app.models.task_comment import TaskComment
+from app.models.task_external_link import TaskExternalLink
 from app.models.tenant import Tenant
 from app.models.user import User
 
@@ -51,6 +53,10 @@ def _row(tenant_id: UUID, p: Parents) -> dict[str, Callable[[], Base]]:
             type="task_assigned",
             body="Hi",
             task_id=p.task_id,
+        ),
+        "task_external_links": lambda: TaskExternalLink(
+            tenant_id=tenant_id, task_id=p.task_id, provider="trello", external_id="c1",
+            external_url="https://trello.com/c/c1", target="list1",
         ),
         "reports": lambda: Report(
             tenant_id=tenant_id,
