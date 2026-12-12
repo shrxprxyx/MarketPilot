@@ -14,10 +14,8 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { ApiError } from "@/lib/api/problem";
-import { wordpressSchema, type ProviderInfo, type WordPressValues } from "@/lib/integrations";
+import type { ProviderInfo } from "@/lib/integrations";
 import { useConnectIntegration } from "@/lib/queries/integrations";
-
-const EMPTY: WordPressValues = { site_url: "", username: "", application_password: "" };
 
 /** Asks for a provider's credentials. The fields are write-only: they are cleared when the dialog
  * closes, and nothing the API sends back ever fills them. */
@@ -32,12 +30,13 @@ export function ConnectDialog({
 }) {
   const connect = useConnectIntegration();
   const [serverError, setServerError] = useState<string | null>(null);
+  const EMPTY = Object.fromEntries(info.fields.map((f) => [f.name, ""]));
   const {
     register,
     handleSubmit,
     reset,
     formState: { errors, isSubmitting },
-  } = useForm<WordPressValues>({ resolver: zodResolver(wordpressSchema), defaultValues: EMPTY });
+  } = useForm<Record<string, string>>({ resolver: zodResolver(info.schema), defaultValues: EMPTY });
 
   function close(next: boolean) {
     onOpenChange(next);
@@ -47,7 +46,7 @@ export function ConnectDialog({
     }
   }
 
-  async function submit(values: WordPressValues) {
+  async function submit(values: Record<string, string>) {
     setServerError(null);
     try {
       await connect.mutateAsync({ provider: info.provider, credentials: values });

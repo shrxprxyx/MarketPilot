@@ -163,8 +163,7 @@ export function IntegrationCard({
           <DialogHeader>
             <DialogTitle>Disconnect {info.name}?</DialogTitle>
             <DialogDescription>
-              The saved credentials are deleted. Publishing to {info.name} stops until you connect it
-              again. Content already published stays where it is.
+              The saved credentials are deleted. {info.stops}
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>

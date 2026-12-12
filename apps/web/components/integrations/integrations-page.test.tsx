@@ -206,3 +206,102 @@ describe("testing and disconnecting", () => {
     expect(disconnect).not.toHaveBeenCalled();
   });
 });
+
+describe("Trello and Asana", () => {
+  const tool = (provider: string, over: Partial<Integration> = {}): Integration => ({
+    ...wp(), provider, label: "agency", ...over,
+  });
+
+  it("lists both next to WordPress, each with Connect", () => {
+    render(<IntegrationsPage />);
+    for (const name of ["Trello", "Asana"]) {
+      expect(within(card(name)).getByText("Not connected")).toBeInTheDocument();
+      expect(within(card(name)).getByRole("button", { name: `Connect ${name}` })).toBeInTheDocument();
+    }
+  });
+
+  it("asks Trello for a key and a hidden token, and says where to get them", async () => {
+    const user = userEvent.setup();
+    render(<IntegrationsPage />);
+    await user.click(screen.getByRole("button", { name: "Connect Trello" }));
+    const dialog = screen.getByRole("dialog");
+    expect(within(dialog).getByLabelText("API key")).not.toHaveAttribute("type", "password");
+    expect(within(dialog).getByLabelText("Token")).toHaveAttribute("type", "password");
+    expect(within(dialog).getByText(/power-ups\/admin/)).toBeInTheDocument();
+  });
+
+  it("connects Trello with the key and token, trimmed, and clears them", async () => {
+    connect.mockResolvedValue(tool("trello"));
+    const user = userEvent.setup();
+    render(<IntegrationsPage />);
+    await user.click(screen.getByRole("button", { name: "Connect Trello" }));
+    const dialog = screen.getByRole("dialog");
+    await user.type(within(dialog).getByLabelText("API key"), " k3yk3y ");
+    await user.type(within(dialog).getByLabelText("Token"), "t0k3n");
+    await user.click(within(dialog).getByRole("button", { name: "Connect Trello" }));
+    await waitFor(() => expect(connect).toHaveBeenCalledWith({
+      provider: "trello", credentials: { api_key: "k3yk3y", token: "t0k3n" },
+    }));
+    expect(toast.success).toHaveBeenCalledWith("Trello connected");
+    await user.click(screen.getByRole("button", { name: "Connect Trello" }));
+    expect(screen.getByLabelText("Token")).toHaveValue("");
+  });
+
+  it("connects Asana with its personal access token", async () => {
+    connect.mockResolvedValue(tool("asana"));
+    const user = userEvent.setup();
+    render(<IntegrationsPage />);
+    await user.click(screen.getByRole("button", { name: "Connect Asana" }));
+    const dialog = screen.getByRole("dialog");
+    expect(within(dialog).getByLabelText("Personal access token")).toHaveAttribute("type", "password");
+    await user.type(within(dialog).getByLabelText("Personal access token"), "1/1203:abc");
+    await user.click(within(dialog).getByRole("button", { name: "Connect Asana" }));
+    await waitFor(() => expect(connect).toHaveBeenCalledWith({
+      provider: "asana", credentials: { personal_access_token: "1/1203:abc" },
+    }));
+  });
+
+  it("checks the fields before sending anything", async () => {
+    const user = userEvent.setup();
+    render(<IntegrationsPage />);
+    await user.click(screen.getByRole("button", { name: "Connect Trello" }));
+    const dialog = screen.getByRole("dialog");
+    await user.type(within(dialog).getByLabelText("API key"), "a b&c");
+    await user.click(within(dialog).getByRole("button", { name: "Connect Trello" }));
+    expect(await within(dialog).findByText("The API key has only letters, digits, - and _")).toBeInTheDocument();
+    expect(within(dialog).getByText("Token is required")).toBeInTheDocument();
+    expect(connect).not.toHaveBeenCalled();
+  });
+
+  it("shows the reason when the tool refuses the credentials", async () => {
+    connect.mockRejectedValue(new ApiError(422, "Unprocessable Entity", "Trello rejected the API key or token."));
+    const user = userEvent.setup();
+    render(<IntegrationsPage />);
+    await user.click(screen.getByRole("button", { name: "Connect Trello" }));
+    const dialog = screen.getByRole("dialog");
+    await user.type(within(dialog).getByLabelText("API key"), "k3y");
+    await user.type(within(dialog).getByLabelText("Token"), "t0k");
+    await user.click(within(dialog).getByRole("button", { name: "Connect Trello" }));
+    expect(await within(dialog).findByText("Trello rejected the API key or token.")).toBeInTheDocument();
+  });
+
+  it("says what stops when each tool is disconnected", async () => {
+    list = { data: [tool("trello"), tool("asana")], isLoading: false, isError: false };
+    disconnect.mockResolvedValue(undefined);
+    const user = userEvent.setup();
+    render(<IntegrationsPage />);
+    await user.click(screen.getByRole("button", { name: "Disconnect Trello" }));
+    expect(screen.getByText(/Sending cards to Trello stops/)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    await user.click(screen.getByRole("button", { name: "Disconnect Asana" }));
+    expect(screen.getByText(/Sending cards to Asana stops/)).toBeInTheDocument();
+  });
+
+  it("lets a manager test them but not connect", () => {
+    role = "manager";
+    list = { data: [tool("trello")], isLoading: false, isError: false };
+    render(<IntegrationsPage />);
+    expect(within(card("Trello")).getByRole("button", { name: "Test Trello" })).toBeInTheDocument();
+    expect(within(card("Asana")).queryByRole("button", { name: /Connect/ })).not.toBeInTheDocument();
+  });
+});
