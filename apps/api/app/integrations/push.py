@@ -8,7 +8,7 @@ sent. The caller owns the transaction and should hold the card's row lock, so tw
 same card cannot both make one."""
 
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from typing import Literal
 from uuid import UUID
 
@@ -16,7 +16,10 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
+from app.core.audit import log_audit
+from app.db.rls import set_rls_context
 from app.integrations import trello
+from app.integrations.service import NotConnected, ProviderError
 from app.models.task import Task
 from app.models.task_external_link import TaskExternalLink
 
@@ -57,6 +60,9 @@ async def _to_trello(db: AsyncSession, task: Task, target: str, text: CardText) 
 
 
 SENDERS: dict[str, Sender] = {"trello": _to_trello}
+# A batch is refused up front when the provider is not set up, instead of failing card by card.
+CONNECTED = {"trello": trello.connected_client}
+INLINE_MAX = 5  # a batch of more cards than this is sent by a job
 
 
 async def push_task(
@@ -78,3 +84,68 @@ async def push_task(
     db.add(link)
     await db.flush()
     return Pushed("pushed", link)
+
+
+@dataclass(frozen=True)
+class CardResult:
+    task_id: UUID
+    status: Literal["pushed", "already", "failed"]
+    external_url: str | None = None
+    error: str | None = None
+
+    def as_json(self) -> dict[str, str | None]:
+        return {**asdict(self), "task_id": str(self.task_id)}
+
+
+# Called after each card with (cards done, cards in all), so a job can report and notice a cancel.
+Step = Callable[[int, int], Awaitable[None]]
+
+
+async def push_many(
+    db: AsyncSession, *, tenant_id: UUID, user_id: UUID, task_ids: list[UUID], provider: str,
+    target: str, step: Step | None = None,
+) -> list[CardResult]:
+    """Sends the cards one at a time and in order. Each card is its own transaction, so what was
+    sent stays sent whatever happens next, and one card Trello refuses does not stop the others.
+    Cards that already have a link are reported as such, so sending the same batch again only
+    sends what is left. When Trello refuses the sign-in, the rest are not tried."""
+    results: list[CardResult] = []
+    stopped: str | None = None
+    for done, task_id in enumerate(task_ids, start=1):
+        if stopped is not None:
+            results.append(CardResult(task_id, "failed", error=stopped))
+        else:
+            await set_rls_context(db, tenant_id=tenant_id, user_id=user_id)
+            task = await db.scalar(
+                select(Task)
+                .where(Task.id == task_id, Task.tenant_id == tenant_id)
+                .with_for_update()
+            )
+            try:
+                if task is None:
+                    results.append(CardResult(task_id, "failed", error="Task not found."))
+                else:
+                    sent = await push_task(db, task, provider, target, user_id=user_id)
+                    results.append(CardResult(task_id, sent.status, sent.link.external_url))
+                await db.commit()
+            except (NotConnected, ProviderError) as exc:
+                await db.rollback()
+                reason = exc.message if isinstance(exc, NotConnected) else exc.reason
+                results.append(CardResult(task_id, "failed", error=reason))
+                if isinstance(exc, NotConnected) or exc.rejected:
+                    stopped = reason
+        if step is not None:
+            await step(done, len(task_ids))
+    return results
+
+
+def log_batch(
+    db: AsyncSession, *, tenant_id: UUID, user_id: UUID, provider: str,
+    results: list[CardResult], ip: str | None = None,
+) -> None:
+    """One audit row for the whole batch, with the provider and how many went each way."""
+    counts = {s: sum(r.status == s for r in results) for s in ("pushed", "already", "failed")}
+    log_audit(
+        db, tenant_id=tenant_id, actor_id=user_id, action="task.pushed", entity="task",
+        meta={"provider": provider, **counts, "cards": len(results)}, ip=ip,
+    )

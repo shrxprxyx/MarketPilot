@@ -2,11 +2,12 @@
 Admins and managers only. A card is sent once per provider; sending it again says where it went.
 The card's row is locked for the push, so two clicks cannot make two cards."""
 
+import logging
 from typing import Annotated, Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Request
-from pydantic import BaseModel, Field
+from fastapi import APIRouter, Depends, Request, Response
+from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -15,11 +16,16 @@ from app.core.audit import log_audit
 from app.core.errors import ProblemException
 from app.core.rate_limit import rate_limit
 from app.core.request import client_ip
+from app.db.rls import set_rls_context
 from app.db.session import get_db
 from app.integrations import push, trello
+from app.integrations.push_job import PUSH_JOB, enqueue_push
 from app.integrations.service import NotConnected, ProviderError
+from app.jobs.progress import update_job
+from app.jobs.service import create_job
 from app.models.task import Task
 
+logger = logging.getLogger(__name__)
 router = APIRouter(tags=["task-push"])
 
 DB = Annotated[AsyncSession, Depends(get_db)]
@@ -43,6 +49,30 @@ class PushOut(BaseModel):
     status: Literal["pushed", "already"]
     provider: str
     external_url: str
+
+
+class BatchIn(PushIn):
+    task_ids: list[UUID] = Field(min_length=1, max_length=50)
+
+    @field_validator("task_ids")
+    @classmethod
+    def _once_each(cls, value: list[UUID]) -> list[UUID]:
+        return list(dict.fromkeys(value))
+
+
+class CardResultOut(BaseModel):
+    task_id: UUID
+    status: Literal["pushed", "already", "failed"]
+    external_url: str | None
+    error: str | None
+
+
+class BatchOut(BaseModel):
+    """`results` when the cards were sent while the request waited; `job_id` when a job is sending
+    them (its results come on the job when it ends)."""
+
+    job_id: UUID | None
+    results: list[CardResultOut] | None
 
 
 def _refused(exc: NotConnected | ProviderError) -> ProblemException:
@@ -106,3 +136,52 @@ async def push_task(
     )
     await db.commit()
     return out
+
+
+@router.post("/tasks/push", response_model=BatchOut, dependencies=[CALLS])
+async def push_tasks(
+    body: BatchIn, request: Request, response: Response,
+    current: Annotated[CurrentUser, WRITER], db: DB,
+) -> BatchOut:
+    """Sends up to 50 cards. A few go while the request waits; more go by a job, with `202`. Either
+    way a card that fails does not stop the others, and sending the batch again only sends the
+    cards that have no link yet."""
+    try:
+        await push.CONNECTED[body.provider](db, current.tenant_id)
+    except NotConnected as exc:
+        raise _refused(exc) from None
+    user_id = current.user.id  # read now: the commits below expire the loaded user
+    if len(body.task_ids) <= push.INLINE_MAX:
+        results = await push.push_many(
+            db, tenant_id=current.tenant_id, user_id=user_id, task_ids=body.task_ids,
+            provider=body.provider, target=body.target,
+        )
+        await set_rls_context(db, tenant_id=current.tenant_id, user_id=user_id)
+        push.log_batch(
+            db, tenant_id=current.tenant_id, user_id=user_id, provider=body.provider,
+            results=results, ip=client_ip(request),
+        )
+        await db.commit()
+        return BatchOut(
+            job_id=None, results=[CardResultOut(**r.as_json()) for r in results]
+        )
+
+    job = await create_job(
+        db, tenant_id=current.tenant_id, job_type=PUSH_JOB, created_by=user_id,
+        payload={
+            "provider": body.provider, "target": body.target,
+            "task_ids": [str(t) for t in body.task_ids],
+        },
+    )
+    await db.commit()
+    try:
+        enqueue_push(current.tenant_id, job.id)
+    except Exception:
+        logger.exception("Could not queue the batch")
+        # A broken queue must not turn a saved job into a 500; the job shows as failed.
+        await update_job(
+            db, current.tenant_id, job.id, status="failed",
+            error="The queue is unavailable. Try again.", message="Could not start sending",
+        )
+    response.status_code = 202
+    return BatchOut(job_id=job.id, results=None)
