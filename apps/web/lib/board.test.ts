@@ -20,6 +20,7 @@ const card = (id: string, status: TaskStatus, over: Partial<BoardTask> = {}): Bo
   created_by: null,
   created_at: "",
   updated_at: "",
+  links: [],
   ...over,
 });
 

@@ -7,6 +7,9 @@ import type { Priority } from "@/lib/queries/strategy-items";
 export const TASK_STATUSES = ["todo", "doing", "review", "done"] as const;
 export type TaskStatus = (typeof TASK_STATUSES)[number];
 
+/** Where a card was sent in another tool (the API keeps one link per tool). */
+export type TaskLink = { provider: "trello" | "asana"; external_url: string };
+
 /** A card on the Kanban board (not a strategy task, which is the plan it may come from). */
 export type BoardTask = {
   id: string;
@@ -27,6 +30,7 @@ export type BoardTask = {
   created_by: string | null;
   created_at: string;
   updated_at: string;
+  links: TaskLink[];
 };
 
 export type BoardFilters = { client_id?: string; assignee_id?: string; priority?: Priority };

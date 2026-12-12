@@ -80,6 +80,7 @@ const card = (id: string, status: BoardTask["status"], over: Partial<BoardTask> 
   created_by: null,
   created_at: "",
   updated_at: "",
+  links: [],
   ...over,
 });
 
