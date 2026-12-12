@@ -633,3 +633,56 @@ def test_a_batch_to_asana_without_asana_connected_is_a_clear_409(
 ) -> None:
     r = _batch(admin, [_card(admin, client_id)], target="9", provider="asana")
     assert r.status_code == 409 and "Connect Asana" in r.text
+
+
+# ---------- a card knows where it was sent ----------
+
+
+def _listed(token: str, client_id: str) -> dict[str, Any]:
+    r = client.get(f"/api/v1/tasks?client_id={client_id}", headers=_auth(token))
+    assert r.status_code == 200, r.text
+    return {x["id"]: x for x in r.json()["items"]}
+
+
+def test_a_new_card_has_no_links_and_a_sent_card_lists_where_it_went(
+    asana_connected: AsanaStub, connected: TrelloStub, admin: str, client_id: str
+) -> None:
+    sent, unsent = _card(admin, client_id), _card(admin, client_id, title="Not sent")
+    created = client.get(f"/api/v1/tasks?client_id={client_id}", headers=_auth(admin))
+    assert all(x["links"] == [] for x in created.json()["items"])
+    _push(admin, sent, provider="trello")
+    _push(admin, sent, target="9", provider="asana")
+    cards = _listed(admin, client_id)
+    assert cards[sent]["links"] == [
+        {"provider": "asana", "external_url": "https://app.asana.com/0/9/51"},
+        {"provider": "trello", "external_url": f"{CARD_URL}1"},
+    ]
+    assert cards[unsent]["links"] == []
+
+
+def test_moving_a_sent_card_keeps_its_links_in_the_answer(
+    connected: TrelloStub, admin: str, client_id: str
+) -> None:
+    task = _card(admin, client_id)
+    _push(admin, task)
+    version = _listed(admin, client_id)[task]["version"]
+    r = client.patch(
+        f"/api/v1/tasks/{task}", json={"version": version, "status": "doing"},
+        headers=_auth(admin),
+    )
+    assert r.status_code == 200 and r.json()["links"] == [
+        {"provider": "trello", "external_url": f"{CARD_URL}1"}
+    ]
+    stale = client.patch(
+        f"/api/v1/tasks/{task}", json={"version": version, "status": "done"},
+        headers=_auth(admin),
+    )
+    assert stale.status_code == 409 and stale.json()["current"]["links"] == r.json()["links"]
+
+
+def test_another_agency_does_not_see_the_links_of_a_card_it_cannot_see(
+    connected: TrelloStub, admin: str, other: str, client_id: str
+) -> None:
+    _push(admin, _card(admin, client_id))
+    r = client.get("/api/v1/tasks", headers=_auth(other))
+    assert r.status_code == 200 and all(x["links"] == [] for x in r.json()["items"])

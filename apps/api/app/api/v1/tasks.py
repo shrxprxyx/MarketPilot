@@ -21,12 +21,14 @@ from app.db.session import get_db
 from app.models.client import Client
 from app.models.membership import Membership
 from app.models.task import TASK_STATUSES, Task
+from app.models.task_external_link import TaskExternalLink
 from app.models.user import User
 from app.tasks import service
 from app.tasks.schemas import (
     AssigneeListOut,
     AssigneeOut,
     TaskIn,
+    TaskLinkOut,
     TaskListOut,
     TaskOut,
     TaskPatch,
@@ -58,8 +60,10 @@ def _decode(cursor: str) -> tuple[int, float, UUID]:
         raise ProblemException(422, "Unprocessable Entity", "Invalid cursor.") from exc
 
 
-def _out(task: Task) -> TaskOut:
-    return TaskOut.model_validate(task)
+def _out(task: Task, links: list[TaskExternalLink] | None = None) -> TaskOut:
+    out = TaskOut.model_validate(task)
+    out.links = [TaskLinkOut.model_validate(link) for link in links or []]
+    return out
 
 
 def _hours(value: float | None) -> Decimal | None:
@@ -116,7 +120,8 @@ async def list_tasks(
     rows = list(await db.scalars(query.order_by(_RANK, Task.position, Task.id).limit(limit + 1)))
     items = rows[:limit]
     next_cursor = _encode(items[-1]) if len(rows) > limit else None
-    return TaskListOut(items=[_out(t) for t in items], next_cursor=next_cursor)
+    links = await service.links_of(db, [t.id for t in items])
+    return TaskListOut(items=[_out(t, links.get(t.id)) for t in items], next_cursor=next_cursor)
 
 
 @router.get("/assignees", response_model=AssigneeListOut)
@@ -200,7 +205,9 @@ async def update_task(
             409,
             "Conflict",
             "This card was changed by someone else. Review the current card and try again.",
-            current=_out(task).model_dump(mode="json"),
+            current=_out(task, (await service.links_of(db, [task.id])).get(task.id)).model_dump(
+                mode="json"
+            ),
         )
 
     if "client_id" in sent and body.client_id != task.client_id:
@@ -250,7 +257,7 @@ async def update_task(
             db, task, assigned_by=current.user.id, previous_assignee=previous_assignee
         )
     await db.refresh(task)
-    out = _out(task)
+    out = _out(task, (await service.links_of(db, [task.id])).get(task.id))
     await db.commit()
     return out
 

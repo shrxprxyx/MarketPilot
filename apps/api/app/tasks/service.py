@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.errors import ProblemException
 from app.models.membership import Membership
 from app.models.task import Task
+from app.models.task_external_link import TaskExternalLink
 from app.notifications import service as notifications
 
 STEP = 1024.0  # distance between cards when a column is numbered, and at its ends
@@ -106,3 +107,17 @@ async def after_assign(
 ) -> None:
     """Called after a card was given to someone: tells the new assignee (Part 2)."""
     await notifications.on_assigned(db, task, assigned_by=assigned_by)
+
+
+async def links_of(db: AsyncSession, task_ids: list[UUID]) -> dict[UUID, list[TaskExternalLink]]:
+    """Where each card was sent, in one query for the whole page of cards."""
+    found: dict[UUID, list[TaskExternalLink]] = {}
+    if task_ids:
+        rows = await db.scalars(
+            select(TaskExternalLink)
+            .where(TaskExternalLink.task_id.in_(task_ids))
+            .order_by(TaskExternalLink.provider)
+        )
+        for link in rows:
+            found.setdefault(link.task_id, []).append(link)
+    return found

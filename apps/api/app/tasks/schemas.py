@@ -9,6 +9,15 @@ from app.strategy.schemas import Priority
 TaskStatus = Literal["todo", "doing", "review", "done"]
 
 
+class TaskLinkOut(BaseModel):
+    """Where a card was sent in another tool (FR-INT-02, FR-INT-03)."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    provider: Literal["trello", "asana"]
+    external_url: str
+
+
 class TaskOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -30,6 +39,7 @@ class TaskOut(BaseModel):
     created_by: UUID | None
     created_at: datetime
     updated_at: datetime
+    links: list[TaskLinkOut] = Field(default_factory=list)
 
 
 class AssigneeOut(BaseModel):
