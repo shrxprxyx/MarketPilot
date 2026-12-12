@@ -9,6 +9,9 @@ import { ApiError } from "@/lib/api/problem";
 
 export type PushProvider = "trello" | "asana";
 
+/** The most cards one request may send (the API refuses more). */
+export const MAX_SEND = 50;
+
 /** A board, list or project the agency can send cards to. */
 export type PushChoice = { id: string; name: string };
 

@@ -13,10 +13,13 @@ import {
 import { useState } from "react";
 import { toast } from "sonner";
 import { CardDialog } from "@/components/board/card-dialog";
+import { SendDialog } from "@/components/board/send-dialog";
 import { TaskCard } from "@/components/board/task-card";
+import { Button } from "@/components/ui/button";
 import { ApiError } from "@/lib/api/problem";
 import { COLUMN_PREFIX, COLUMNS, STATUS_LABEL, dropTarget, type DropTarget } from "@/lib/board";
 import type { Client } from "@/lib/queries/clients";
+import { MAX_SEND } from "@/lib/queries/task-push";
 import {
   useUpdateBoardTask,
   type Assignee,
@@ -81,6 +84,10 @@ export function Board({
     () => tasks.find((t) => t.id === initialOpenId) ?? null,
   );
   const [dragging, setDragging] = useState<BoardTask | null>(null);
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [sending, setSending] = useState<BoardTask[] | null>(null);
+  // Only cards still on the board count: one that was moved away or deleted drops out.
+  const chosen = tasks.filter((t) => selected.has(t.id));
   // A small distance keeps a plain click on the card from starting a drag.
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
@@ -123,6 +130,20 @@ export function Board({
 
   return (
     <>
+      {canPlan && chosen.length > 0 && (
+        <div role="region" aria-label="Selected cards" className="mb-3 flex flex-wrap items-center gap-3 rounded-md border bg-muted/30 px-3 py-2 text-sm">
+          <span aria-live="polite">{chosen.length} selected</span>
+          <Button size="sm" disabled={chosen.length > MAX_SEND} onClick={() => setSending(chosen)}>
+            Send to…
+          </Button>
+          <Button size="sm" variant="ghost" onClick={() => setSelected(new Set())}>
+            Clear
+          </Button>
+          {chosen.length > MAX_SEND && (
+            <span className="text-destructive">You can send up to {MAX_SEND} cards at a time.</span>
+          )}
+        </div>
+      )}
       <DndContext
         sensors={sensors}
         accessibility={{
@@ -161,6 +182,17 @@ export function Board({
                         task={task}
                         clientName={clientName.get(task.client_id) ?? "Unknown client"}
                         assigneeName={task.assignee_id ? (assigneeName.get(task.assignee_id) ?? "Former member") : null}
+                        canPlan={canPlan}
+                        selected={selected.has(task.id)}
+                        onSelect={(on) =>
+                          setSelected((s) => {
+                            const next = new Set(s);
+                            if (on) next.add(task.id);
+                            else next.delete(task.id);
+                            return next;
+                          })
+                        }
+                        onSend={() => setSending([task])}
                         onOpen={() => setOpen(task)}
                         onStatus={(status) => {
                           const target = dropTarget(tasks, task.id, `${COLUMN_PREFIX}${status}`);
@@ -183,6 +215,15 @@ export function Board({
           )}
         </DragOverlay>
       </DndContext>
+      {sending && (
+        <SendDialog
+          tasks={sending}
+          onClose={() => {
+            setSending(null);
+            setSelected(new Set());
+          }}
+        />
+      )}
       {open && (
         <CardDialog
           key={`${open.id}-${open.version}`}

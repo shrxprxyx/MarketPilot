@@ -1,11 +1,14 @@
 "use client";
 
 import { useDraggable, useDroppable } from "@dnd-kit/core";
-import { GripVertical } from "lucide-react";
+import { GripVertical, Send } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import { Select } from "@/components/ui/select";
 import { COLUMNS, isOverdue } from "@/lib/board";
 import type { BoardTask, TaskStatus } from "@/lib/queries/tasks";
+
+const TOOL_NAME = { trello: "Trello", asana: "Asana" } as const;
 
 /**
  * One card. The grip is the only drag handle, so Enter or Space on the title opens the card
@@ -16,12 +19,21 @@ export function TaskCard({
   task,
   clientName,
   assigneeName,
+  canPlan,
+  selected,
+  onSelect,
+  onSend,
   onOpen,
   onStatus,
 }: {
   task: BoardTask;
   clientName: string;
   assigneeName: string | null;
+  /** Admins and managers can pick cards and send them to Trello or Asana. */
+  canPlan: boolean;
+  selected: boolean;
+  onSelect: (on: boolean) => void;
+  onSend: () => void;
   onOpen: () => void;
   onStatus: (status: TaskStatus) => void;
 }) {
@@ -51,6 +63,15 @@ export function TaskCard({
         >
           <GripVertical aria-hidden className="size-4" />
         </button>
+        {canPlan && (
+          <input
+            type="checkbox"
+            aria-label={`Select ${task.title}`}
+            className="mt-1 size-4 cursor-pointer"
+            checked={selected}
+            onChange={(e) => onSelect(e.target.checked)}
+          />
+        )}
         <button
           type="button"
           onClick={onOpen}
@@ -72,6 +93,36 @@ export function TaskCard({
           </span>
         )}
       </div>
+      {(task.links.length > 0 || canPlan) && (
+        <div className="flex flex-wrap items-center gap-2 text-xs">
+          {task.links
+            .filter((l) => /^https:\/\/\S+$/.test(l.external_url)) // only a web address is a link
+            .map((l) => (
+              <a
+                key={l.provider}
+                href={l.external_url}
+                target="_blank"
+                rel="noopener noreferrer"
+                aria-label={`Open ${task.title} in ${TOOL_NAME[l.provider]}`}
+                className="rounded-full border px-2 py-0.5 hover:bg-muted"
+              >
+                {TOOL_NAME[l.provider]}
+              </a>
+            ))}
+          {canPlan && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="xs"
+              aria-label={`Send ${task.title} to…`}
+              onClick={onSend}
+              className="ml-auto"
+            >
+              <Send aria-hidden /> Send to…
+            </Button>
+          )}
+        </div>
+      )}
       <Select
         aria-label={`Status of ${task.title}`}
         className="h-9 text-xs"

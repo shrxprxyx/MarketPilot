@@ -1,4 +1,4 @@
-import { act, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { Board } from "@/components/board/board";
 import { CardDialog } from "@/components/board/card-dialog";
@@ -47,6 +47,16 @@ vi.mock("@dnd-kit/core", () => ({
 
 // The conversation under a card has its own tests.
 vi.mock("@/components/board/comments", () => ({ Comments: () => null }));
+
+// The dialog has its own tests; here it only says which cards it was opened for.
+vi.mock("@/components/board/send-dialog", () => ({
+  SendDialog: ({ tasks, onClose }: { tasks: { title: string }[]; onClose: () => void }) => (
+    <div role="dialog" aria-label="Send to">
+      {tasks.map((t) => t.title).join("|")}
+      <button onClick={onClose}>Close send</button>
+    </div>
+  ),
+}));
 
 const toastError = vi.fn();
 vi.mock("sonner", () => ({ toast: { error: (...a: unknown[]) => toastError(...a) } }));
@@ -259,5 +269,81 @@ describe("a new card", () => {
     await userEvent.type(screen.getByLabelText("Title"), "Fresh");
     await userEvent.click(screen.getByRole("button", { name: "Add card" }));
     expect(createAsync).toHaveBeenCalledWith(expect.objectContaining({ client_id: "c1", title: "Fresh" }));
+  });
+});
+
+
+describe("sending cards to another tool", () => {
+  it("shows a card's links as chips that open the other tool, only for web addresses", () => {
+    view(true, [
+      card("a", "todo", {
+        links: [
+          { provider: "trello", external_url: "https://trello.com/c/AbCd1234" },
+          { provider: "asana", external_url: "javascript:alert(1)" },
+        ],
+      }),
+    ]);
+    const chip = screen.getByRole("link", { name: "Open Card a in Trello" });
+    expect(chip).toHaveAttribute("href", "https://trello.com/c/AbCd1234");
+    expect(chip).toHaveAttribute("rel", "noopener noreferrer");
+    expect(screen.queryByRole("link", { name: /Asana/ })).not.toBeInTheDocument();
+  });
+
+  it("lets a member see the chip but not pick or send cards", () => {
+    view(false, [card("a", "todo", { links: [{ provider: "trello", external_url: "https://trello.com/c/x" }] })]);
+    expect(screen.getByRole("link", { name: "Open Card a in Trello" })).toBeInTheDocument();
+    expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Send .* to/ })).not.toBeInTheDocument();
+  });
+
+  it("sends one card from its own button", async () => {
+    const user = userEvent.setup();
+    view();
+    await user.click(screen.getByRole("button", { name: "Send Card b to…" }));
+    expect(screen.getByRole("dialog", { name: "Send to" })).toHaveTextContent("Card b");
+    expect(screen.queryByRole("region", { name: "Selected cards" })).not.toBeInTheDocument();
+  });
+
+  it("sends the picked cards together, and clears the picks when the dialog closes", async () => {
+    const user = userEvent.setup();
+    view();
+    await user.click(screen.getByRole("checkbox", { name: "Select Card a" }));
+    await user.click(screen.getByRole("checkbox", { name: "Select Card c" }));
+    const bar = screen.getByRole("region", { name: "Selected cards" });
+    expect(within(bar).getByText("2 selected")).toBeInTheDocument();
+    await user.click(within(bar).getByRole("button", { name: "Send to…" }));
+    expect(screen.getByRole("dialog", { name: "Send to" })).toHaveTextContent("Card a|Card c");
+    await user.click(screen.getByRole("button", { name: "Close send" }));
+    expect(screen.queryByRole("region", { name: "Selected cards" })).not.toBeInTheDocument();
+    expect(screen.getByRole("checkbox", { name: "Select Card a" })).not.toBeChecked();
+  });
+
+  it("clears the picks from the bar", async () => {
+    const user = userEvent.setup();
+    view();
+    await user.click(screen.getByRole("checkbox", { name: "Select Card a" }));
+    await user.click(screen.getByRole("button", { name: "Clear" }));
+    expect(screen.queryByRole("region", { name: "Selected cards" })).not.toBeInTheDocument();
+  });
+
+  it("stops at 50 cards, saying why", async () => {
+    const many = Array.from({ length: 51 }, (_, i) => card(`m${i}`, "todo"));
+    view(true, many);
+    // fireEvent: fifty-one simulated pointer clicks are slow enough to time out a loaded run.
+    for (const c of many) fireEvent.click(screen.getByRole("checkbox", { name: `Select ${c.title}` }));
+    const bar = screen.getByRole("region", { name: "Selected cards" });
+    expect(within(bar).getByText("51 selected")).toBeInTheDocument();
+    expect(within(bar).getByRole("button", { name: "Send to…" })).toBeDisabled();
+    expect(within(bar).getByText("You can send up to 50 cards at a time.")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("checkbox", { name: "Select Card m50" }));
+    expect(within(bar).getByRole("button", { name: "Send to…" })).toBeEnabled();
+  }, 30_000); // every click redraws fifty-one cards, which a busy machine can take a while over
+
+  it("forgets a picked card that is no longer on the board", async () => {
+    const user = userEvent.setup();
+    const { rerender } = view();
+    await user.click(screen.getByRole("checkbox", { name: "Select Card a" }));
+    rerender(<Board tasks={tasks.slice(1)} clients={clients} assignees={assignees} filters={{}} canPlan />);
+    expect(screen.queryByRole("region", { name: "Selected cards" })).not.toBeInTheDocument();
   });
 });
