@@ -18,8 +18,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.integrations import http, service
-from app.integrations.service import PROVIDERS, NotConnected, ProviderError
-from app.models.google import NEEDS_RECONNECT
+from app.integrations.service import PROVIDERS, ProviderError
 
 API = "https://api.trello.com/1"
 CARD_HOST = "https://trello.com/"
@@ -153,11 +152,7 @@ PROVIDERS[Trello.name] = Trello()
 
 async def connected_client(db: AsyncSession, tenant_id: UUID) -> TrelloClient:
     """A client for the agency's Trello account. Raises NotConnected when there is none to use."""
-    row = await service.get(db, tenant_id, Trello.name)
-    if row is None:
-        raise NotConnected("Connect Trello in the integration settings first.")
-    if row.status == NEEDS_RECONNECT:
-        raise NotConnected("Trello needs to be connected again in the integration settings.")
+    stored = await service.connected_credentials(db, tenant_id, Trello.name, "Trello")
     provider = PROVIDERS[Trello.name]
     assert isinstance(provider, Trello)
-    return provider.client(TrelloCredentials.model_validate(service.credentials_of(row)))
+    return provider.client(TrelloCredentials.model_validate(stored))

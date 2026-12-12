@@ -102,6 +102,19 @@ def credentials_of(integration: Integration) -> dict[str, Any]:
     return credentials
 
 
+async def connected_credentials(
+    db: AsyncSession, tenant_id: UUID, provider: str, title: str
+) -> dict[str, Any]:
+    """The agency's stored credentials for `provider`, decrypted for the one call that needs them.
+    Raises NotConnected, with a message naming `title`, when there are none to use."""
+    row = await get(db, tenant_id, provider)
+    if row is None:
+        raise NotConnected(f"Connect {title} in the integration settings first.")
+    if row.status == NEEDS_RECONNECT:
+        raise NotConnected(f"{title} needs to be connected again in the integration settings.")
+    return credentials_of(row)
+
+
 async def connect(
     db: AsyncSession, *, tenant_id: UUID, user_id: UUID, provider: str, raw: dict[str, Any],
     ip: str | None = None,

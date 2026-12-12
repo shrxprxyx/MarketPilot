@@ -1,6 +1,6 @@
-"""Sending cards to Trello (FR-INT-02): the boards and lists to choose from, and the push itself.
-Admins and managers only. A card is sent once per provider; sending it again says where it went.
-The card's row is locked for the push, so two clicks cannot make two cards."""
+"""Sending cards to Trello and Asana (FR-INT-02, FR-INT-03): what to choose from, and the push
+itself. Admins and managers only. A card is sent once per provider; sending it again says where
+it went. The card's row is locked for the push, so two clicks cannot make two cards."""
 
 import logging
 from typing import Annotated, Literal
@@ -18,7 +18,7 @@ from app.core.rate_limit import rate_limit
 from app.core.request import client_ip
 from app.db.rls import set_rls_context
 from app.db.session import get_db
-from app.integrations import push, trello
+from app.integrations import asana, push, trello
 from app.integrations.push_job import PUSH_JOB, enqueue_push
 from app.integrations.service import NotConnected, ProviderError
 from app.jobs.progress import update_job
@@ -32,7 +32,7 @@ DB = Annotated[AsyncSession, Depends(get_db)]
 WRITER = require_role("admin", "manager")
 CALLS = rate_limit("integrations.calls", user=20, tenant=60)  # each one reaches the provider
 
-Provider = Literal["trello"]
+Provider = Literal["trello", "asana"]
 
 
 class NamedOut(BaseModel):
@@ -42,7 +42,7 @@ class NamedOut(BaseModel):
 
 class PushIn(BaseModel):
     provider: Provider
-    target: str = Field(pattern=r"^[A-Za-z0-9]{1,50}$")  # the Trello list id
+    target: str = Field(pattern=r"^[A-Za-z0-9]{1,50}$")  # the Trello list or Asana project id
 
 
 class PushOut(BaseModel):
@@ -102,6 +102,15 @@ async def trello_lists(
     try:
         client = await trello.connected_client(db, current.tenant_id)
         return [NamedOut(**x) for x in await client.lists(board_id)]
+    except (NotConnected, ProviderError) as exc:
+        raise _refused(exc) from None
+
+
+@router.get("/integrations/asana/projects", response_model=list[NamedOut], dependencies=[CALLS])
+async def asana_projects(current: Annotated[CurrentUser, WRITER], db: DB) -> list[NamedOut]:
+    try:
+        client = await asana.connected_client(db, current.tenant_id)
+        return [NamedOut(**p) for p in await client.projects()]
     except (NotConnected, ProviderError) as exc:
         raise _refused(exc) from None
 

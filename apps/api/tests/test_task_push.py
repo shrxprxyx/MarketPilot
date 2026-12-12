@@ -19,6 +19,7 @@ from app.auth.jwt import create_access_token
 from app.auth.password import hash_password
 from app.db.rls import set_rls_context
 from app.integrations import push_job, service
+from app.integrations.asana import Asana
 from app.integrations.trello import Trello
 from app.main import app
 from app.models.membership import Membership
@@ -310,7 +311,7 @@ def test_a_manager_may_push_and_a_member_may_not(
 
 @pytest.mark.parametrize(
     "body",
-    [{"provider": "asana", "target": "l1"}, {"provider": "trello", "target": "l1/../x"},
+    [{"provider": "jira", "target": "l1"}, {"provider": "trello", "target": "l1/../x"},
      {"provider": "trello", "target": ""}, {"provider": "trello"}],
 )
 def test_a_provider_or_target_that_is_not_valid_is_a_422(
@@ -529,3 +530,106 @@ def test_a_broken_queue_leaves_a_failed_job_not_a_server_error(
     assert r.status_code == 202
     job = _job(admin, r.json()["job_id"])
     assert job["status"] == "failed" and "queue is unavailable" in job["error"]
+
+
+# ---------- Asana ----------
+
+
+ASANA = {"personal_access_token": "1/1203:abcdef0123456789"}
+
+
+class AsanaStub:
+    """A stub Asana that keeps its tasks."""
+
+    def __init__(self) -> None:
+        self.tasks: list[dict[str, Any]] = []
+        self.requests: list[httpx.Request] = []
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        self.requests.append(request)
+        route = (request.method, request.url.path)
+        if route == ("GET", "/api/1.0/users/me"):
+            return httpx.Response(200, json={"data": {
+                "gid": "1", "name": "Agency", "workspaces": [{"gid": "10", "name": "Acme"}],
+            }})
+        if route == ("GET", "/api/1.0/projects"):
+            return httpx.Response(200, json={"data": [{"gid": "9", "name": "Launch"}]})
+        if route == ("POST", "/api/1.0/tasks"):
+            self.tasks.append(json.loads(request.content)["data"])
+            gid = 50 + len(self.tasks)
+            return httpx.Response(
+                201, json={"data": {
+                    "gid": str(gid), "permalink_url": f"https://app.asana.com/0/9/{gid}",
+                }},
+            )
+        return httpx.Response(404, text=SECRET)
+
+
+@pytest.fixture
+def asana_connected(
+    monkeypatch: pytest.MonkeyPatch, connected: TrelloStub, admin: str
+) -> AsanaStub:
+    stub = AsanaStub()
+    monkeypatch.setitem(
+        service.PROVIDERS, "asana", Asana(transport=httpx.MockTransport(stub), check=_allow)
+    )
+    r = client.post("/api/v1/integrations/asana", json=ASANA, headers=_auth(admin))
+    assert r.status_code == 201, r.text
+    stub.requests.clear()
+    return stub
+
+
+def test_asana_projects_are_offered_to_choose_from(
+    asana_connected: AsanaStub, admin: str, member: str
+) -> None:
+    r = client.get("/api/v1/integrations/asana/projects", headers=_auth(admin))
+    assert r.json() == [{"id": "9", "name": "Acme / Launch"}]
+    denied = client.get("/api/v1/integrations/asana/projects", headers=_auth(member))
+    assert denied.status_code == 403
+
+
+def test_pushing_a_card_to_asana_makes_one_task_and_keeps_the_link(
+    asana_connected: AsanaStub, admin: str, client_id: str, tenant_id: UUID
+) -> None:
+    task = _card(admin, client_id)
+    r = _push(admin, task, target="9", provider="asana")
+    assert r.status_code == 200, r.text
+    assert r.json() == {
+        "status": "pushed", "provider": "asana", "external_url": "https://app.asana.com/0/9/51"
+    }
+    (made,) = asana_connected.tasks
+    assert made["name"] == "Write the launch post" and made["projects"] == ["9"]
+    assert made["due_on"] == "2026-12-20"
+    assert made["notes"].startswith("P1\n\nDo after: 2\n\nOpen in MarketPilot: ")
+    again = _push(admin, task, target="9", provider="asana")
+    assert again.json()["status"] == "already" and len(asana_connected.tasks) == 1
+    rows = _sql(tenant_id, "SELECT provider, external_id, target FROM task_external_links")
+    assert [tuple(x) for x in rows] == [("asana", "51", "9")]
+
+
+def test_a_card_can_go_to_both_tools_once_each(
+    asana_connected: AsanaStub, connected: TrelloStub, admin: str, client_id: str,
+    tenant_id: UUID,
+) -> None:
+    task = _card(admin, client_id)
+    assert _push(admin, task, provider="trello").json()["status"] == "pushed"
+    assert _push(admin, task, target="9", provider="asana").json()["status"] == "pushed"
+    assert _push(admin, task, provider="trello").json()["status"] == "already"
+    assert _push(admin, task, target="9", provider="asana").json()["status"] == "already"
+    assert len(connected.cards) == 1 and len(asana_connected.tasks) == 1
+    assert _sql(tenant_id, "SELECT count(*) FROM task_external_links")[0][0] == 2
+
+
+def test_a_batch_goes_to_asana_and_needs_it_connected(
+    asana_connected: AsanaStub, admin: str, client_id: str
+) -> None:
+    tasks = [_card(admin, client_id, title=f"Card {i}") for i in range(3)]
+    r = _batch(admin, tasks, target="9", provider="asana")
+    assert _statuses(r) == ["pushed"] * 3 and len(asana_connected.tasks) == 3
+
+
+def test_a_batch_to_asana_without_asana_connected_is_a_clear_409(
+    connected: TrelloStub, admin: str, client_id: str
+) -> None:
+    r = _batch(admin, [_card(admin, client_id)], target="9", provider="asana")
+    assert r.status_code == 409 and "Connect Asana" in r.text

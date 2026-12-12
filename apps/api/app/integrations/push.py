@@ -9,6 +9,7 @@ same card cannot both make one."""
 
 from collections.abc import Awaitable, Callable
 from dataclasses import asdict, dataclass
+from datetime import date
 from typing import Literal
 from uuid import UUID
 
@@ -18,7 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import settings
 from app.core.audit import log_audit
 from app.db.rls import set_rls_context
-from app.integrations import trello
+from app.integrations import asana, trello
 from app.integrations.service import NotConnected, ProviderError
 from app.models.task import Task
 from app.models.task_external_link import TaskExternalLink
@@ -34,7 +35,7 @@ class Pushed:
 class CardText:
     name: str
     description: str
-    due: str | None  # an ISO time, at noon UTC so the day holds in most time zones
+    due_date: date | None
 
 
 def card_text(task: Task) -> CardText:
@@ -43,7 +44,7 @@ def card_text(task: Task) -> CardText:
     return CardText(
         name=task.title,
         description="\n\n".join(p for p in parts if p),
-        due=f"{task.due_date.isoformat()}T12:00:00.000Z" if task.due_date else None,
+        due_date=task.due_date,
     )
 
 
@@ -53,15 +54,23 @@ Sender = Callable[[AsyncSession, Task, str, CardText], Awaitable[tuple[str, str]
 
 async def _to_trello(db: AsyncSession, task: Task, target: str, text: CardText) -> tuple[str, str]:
     client = await trello.connected_client(db, task.tenant_id)
-    card = await client.create_card(
-        target, name=text.name, description=text.description, due=text.due
-    )
+    # Trello takes a time; noon UTC keeps the day the same in most time zones.
+    due = f"{text.due_date.isoformat()}T12:00:00.000Z" if text.due_date else None
+    card = await client.create_card(target, name=text.name, description=text.description, due=due)
     return card.id, card.url
 
 
-SENDERS: dict[str, Sender] = {"trello": _to_trello}
+async def _to_asana(db: AsyncSession, task: Task, target: str, text: CardText) -> tuple[str, str]:
+    client = await asana.connected_client(db, task.tenant_id)
+    made = await client.create_task(
+        target, name=text.name, notes=text.description, due_on=text.due_date
+    )
+    return made.id, made.url
+
+
+SENDERS: dict[str, Sender] = {"trello": _to_trello, "asana": _to_asana}
 # A batch is refused up front when the provider is not set up, instead of failing card by card.
-CONNECTED = {"trello": trello.connected_client}
+CONNECTED = {"trello": trello.connected_client, "asana": asana.connected_client}
 INLINE_MAX = 5  # a batch of more cards than this is sent by a job
 
 
