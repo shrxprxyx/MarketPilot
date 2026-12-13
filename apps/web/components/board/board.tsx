@@ -168,7 +168,13 @@ export function Board({
         onDragEnd={drop}
         onDragCancel={() => setDragging(null)}
       >
-        <div className="-mx-4 flex snap-x gap-4 overflow-x-auto px-4 pb-2 sm:mx-0 sm:px-0">
+        {/* Focusable, so the keyboard can scroll the columns even when there is no card to focus. */}
+        <div
+          role="group"
+          aria-label="Board columns"
+          tabIndex={0}
+          className="-mx-4 flex snap-x gap-4 overflow-x-auto px-4 pb-2 focus-visible:outline-2 focus-visible:outline-ring sm:mx-0 sm:px-0"
+        >
           {COLUMNS.map(({ status }) => {
             const cards = tasks.filter((t) => t.status === status);
             return (

@@ -105,9 +105,6 @@ test("the board fits a phone: the page does not scroll sideways, the columns do"
   await expect(page.getByRole("heading", { name: "Board" })).toBeVisible();
   await page.getByRole("button", { name: "Filters" }).click();
   await expect(page.getByText("Filter the board")).toBeVisible();
-  // The sheet hides the page behind it a moment after it opens; the scan must wait for that, or
-  // it reads the board's scrolling columns, which hold nothing to focus while the board is empty.
-  await expect(page.getByRole("heading", { name: "Board" })).toBeHidden();
   await expectNoViolations(page, "the filter sheet on a phone");
   await page.keyboard.press("Escape");
   const overflow = await page.evaluate(
