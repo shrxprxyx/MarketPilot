@@ -33,7 +33,8 @@ SEO_PLUGINS = {
 }
 SEO_WARNING = (
     "SEO plugin fields ({names}) were not accepted by this site. They are set only if your "
-    "plugin exposes them to the REST API. The meta description was sent as the post excerpt."
+    "plugin exposes them to the REST API (ignore a plugin you do not use). The meta description "
+    "was sent as the post excerpt."
 )
 
 class WordPressCredentials(BaseModel):
