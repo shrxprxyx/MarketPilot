@@ -41,7 +41,8 @@ _CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
 CONTENT_WIDTH = A4[0] - 40 * mm
 GREY = colors.HexColor("#9ca3af")
 
-# Metrics in the order the page shows them: (key, label, kind). "rate" values are already percents.
+# Metrics in the order the page shows them: (key, label, kind). "rate" values are already percents;
+# "share" values are a fraction of 1 (0.667 is 66.7%), as the report page treats them.
 TRAFFIC = (("sessions", "Sessions", ""), ("users", "Users", ""), ("conversions", "Key events", ""))
 SEARCH = (
     ("clicks", "Clicks", ""), ("impressions", "Impressions", ""),
@@ -54,7 +55,7 @@ SOCIAL = (
 )
 CONTENT = (("created", "Created", ""), ("approved", "Approved", ""), ("published", "Published", ""))
 TASKS = (
-    ("completed", "Tasks completed", ""), ("on_time_rate", "Completed on time", "rate"),
+    ("completed", "Tasks completed", ""), ("on_time_rate", "Completed on time", "share"),
     ("median_cycle_hours", "Median hours to complete", ""),
 )
 INSIGHT_GROUPS = (("wins", "Wins"), ("concerns", "Concerns"), ("next_steps", "Next steps"))
@@ -84,12 +85,21 @@ def _num(value: float | None) -> str:
     return f"{value:,.0f}" if float(value).is_integer() else f"{value:,.1f}"
 
 
+def _value(value: float | None, kind: str) -> str:
+    """A metric's number as the page writes it: a share is shown as a percent."""
+    if kind == "share" and value is not None:
+        return f"{_num(value * 100)}%"
+    return _num(value)
+
+
 def _change(delta: dict[str, Any], kind: str) -> str:
     """The change with its sign, so colour is never the only signal."""
     if delta["current"] is None or delta["previous"] is None:
         return "No data"
     if delta["delta"] == 0:
         return "No change"
+    if kind == "share":
+        return f"{delta['delta'] * 100:+,.1f} pts"
     if kind == "rate" or delta["delta_pct"] is None:
         unit = " pts" if kind == "rate" else ""
         return f"{delta['delta']:+,.1f}{unit}"
@@ -182,7 +192,7 @@ def _comparison(
         styles,
     )
     rows = [["Metric", "This month", "Last month", "Change"]] + [
-        [label, _num(deltas[key]["current"]), _num(deltas[key]["previous"]),
+        [label, _value(deltas[key]["current"], kind), _value(deltas[key]["previous"], kind),
          _change(deltas[key], kind)]
         for key, label, kind in shown
     ]

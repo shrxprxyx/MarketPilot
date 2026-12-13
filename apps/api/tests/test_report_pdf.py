@@ -47,7 +47,7 @@ def _snapshot(client: str = "Acme Shoes") -> dict[str, Any]:
                     "by_type": {}, "top_pieces": [{"title": "Spring post", "type": "blog",
                                                     "status": "published", "seo_score": 80,
                                                     "voice_score": None}]},
-        "tasks": {"completed": _delta(2, 1), "on_time_rate": _delta(80, 60),
+        "tasks": {"completed": _delta(2, 1), "on_time_rate": _delta(0.8, 0.6),
                   "median_cycle_hours": _delta(30, 40), "by_priority": {}},
         "next_month": {"month": "2026-12", "strategy_status": "approved", "summary": "Push video.",
                        "objectives": ["Grow followers"],
@@ -91,6 +91,17 @@ def test_a_report_is_a_pdf_under_the_cap_with_the_tenants_footer_and_no_product_
     assert PRODUCT.decode().lower() not in str(dict(meta)).lower()
     page_text = _text(data)
     assert "Page 1" in page_text and "Acme Shoes" in page_text
+
+
+def test_the_on_time_share_is_written_as_a_percent_with_the_change_in_points() -> None:
+    """The report page shows 66.7% and +16.7 pts for a share of 0.667 and a change of 0.167; the PDF
+    must say the same, not 0.7 and +0.2."""
+    snapshot = _snapshot()
+    snapshot["tasks"]["on_time_rate"] = _delta(0.667, 0.5)
+    text = _text(build_pdf(snapshot, _insights(), Branding("Pixel Agency")))
+    line = " ".join(text[text.index("Completed on time"):].split("Median")[0].split())
+    assert "66.7%" in line and "50%" in line and "+16.7 pts" in line
+    assert " 0.7 " not in line and "+0.2 pts" not in line
 
 
 def test_no_logo_or_colour_still_gives_a_valid_pdf_with_the_agency_name() -> None:
