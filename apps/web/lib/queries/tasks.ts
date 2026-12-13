@@ -42,6 +42,9 @@ export type BoardData = { items: BoardTask[]; more: boolean };
 
 const boardKey = (filters: BoardFilters) => ["board", filters] as const;
 
+/** Marks a card change in flight, so the live board does not talk over it. */
+export const BOARD_MUTATION = ["board-update"] as const;
+
 export function useBoardTasks(filters: BoardFilters) {
   return useQuery({
     queryKey: boardKey(filters),
@@ -87,6 +90,7 @@ export function useUpdateBoardTask(filters: BoardFilters) {
   const qc = useQueryClient();
   const key = boardKey(filters);
   return useMutation({
+    mutationKey: BOARD_MUTATION,
     mutationFn: ({ task, patch }: { task: BoardTask; patch: CardPatch; move?: DropTarget }) =>
       apiFetch<BoardTask>(`/tasks/${task.id}`, {
         method: "PATCH",

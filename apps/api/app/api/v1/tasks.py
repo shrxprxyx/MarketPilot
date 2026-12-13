@@ -23,6 +23,7 @@ from app.models.membership import Membership
 from app.models.task import TASK_STATUSES, Task
 from app.models.task_external_link import TaskExternalLink
 from app.models.user import User
+from app.realtime import events
 from app.tasks import service
 from app.tasks.schemas import (
     AssigneeListOut,
@@ -179,6 +180,7 @@ async def create_task(
     await db.refresh(task)
     out = _out(task)
     await db.commit()
+    await events.task_saved(current.tenant_id, "task.created", out)
     return out
 
 
@@ -259,6 +261,7 @@ async def update_task(
     await db.refresh(task)
     out = _out(task, (await service.links_of(db, [task.id])).get(task.id))
     await db.commit()
+    await events.task_saved(current.tenant_id, "task.updated", out)
     return out
 
 
@@ -277,6 +280,8 @@ async def delete_task(
         meta={"client_id": str(task.client_id), "title": task.title},
         ip=client_ip(request),
     )
+    task_id = task.id
     await db.delete(task)
     await db.commit()
+    await events.task_deleted(current.tenant_id, task_id)
     return Response(status_code=204)

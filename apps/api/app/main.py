@@ -37,11 +37,13 @@ from app.api.v1 import (
     task_push,
     tasks,
     tenant,
+    ws,
 )
 from app.config import settings
 from app.core.errors import ProblemException, problem_exception_handler, unhandled_exception_handler
 from app.core.logging import configure_logging
 from app.core.middleware import RequestIDMiddleware
+from app.realtime.hub import hub
 
 configure_logging()
 logger = logging.getLogger(__name__)
@@ -51,6 +53,7 @@ logger = logging.getLogger(__name__)
 async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     logger.info("Starting %s", settings.app_name)
     yield
+    await hub.stop()
     logger.info("Stopping %s", settings.app_name)
 
 
@@ -99,3 +102,4 @@ app.include_router(content_workflow.router, prefix="/api/v1")
 app.include_router(content_variations.router, prefix="/api/v1")
 app.include_router(tenant.router, prefix="/api/v1")
 app.include_router(jobs.router, prefix="/api/v1")
+app.include_router(ws.router, prefix="/api/v1")

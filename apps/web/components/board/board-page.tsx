@@ -4,6 +4,7 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useState } from "react";
 import { Board } from "@/components/board/board";
 import { CardDialog } from "@/components/board/card-dialog";
+import { Presence } from "@/components/board/presence";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { Select } from "@/components/ui/select";
@@ -20,6 +21,7 @@ import {
   type BoardFilters,
 } from "@/lib/queries/tasks";
 import type { Client } from "@/lib/queries/clients";
+import { useLiveBoard } from "@/lib/realtime/use-live-board";
 
 const PRIORITIES: Priority[] = ["p1", "p2", "p3", "p4"];
 
@@ -87,6 +89,7 @@ function FilterFields({
 
 export function BoardPage() {
   const role = useSession((s) => s.me?.role);
+  const email = useSession((s) => s.me?.email);
   const router = useRouter();
   const pathname = usePathname();
   const params = useSearchParams();
@@ -104,6 +107,7 @@ export function BoardPage() {
   const tasks = useBoardTasks(filters);
   const clients = useClients(100);
   const assignees = useAssignees();
+  const live = useLiveBoard(filters.client_id ?? "board");
 
   if (!role) return null;
   const canPlan = role === "admin" || role === "manager";
@@ -140,11 +144,14 @@ export function BoardPage() {
             card.
           </p>
         </div>
-        {canPlan && (
-          <Button className="w-fit cursor-pointer" onClick={() => setAdding(true)}>
-            New card
-          </Button>
-        )}
+        <div className="flex flex-col gap-3 sm:items-end">
+          <Presence status={live.status} users={live.users} selfName={email?.split("@")[0]} />
+          {canPlan && (
+            <Button className="w-fit cursor-pointer" onClick={() => setAdding(true)}>
+              New card
+            </Button>
+          )}
+        </div>
       </header>
 
       <div className="hidden items-end gap-4 sm:grid sm:grid-cols-3 lg:max-w-3xl">{fields}</div>

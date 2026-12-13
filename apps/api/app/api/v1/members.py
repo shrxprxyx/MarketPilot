@@ -19,6 +19,7 @@ from app.db.session import get_db
 from app.models.invite import Invite
 from app.models.membership import Membership
 from app.models.user import User
+from app.realtime import events
 
 router = APIRouter(prefix="/members", tags=["members"])
 
@@ -231,8 +232,10 @@ async def remove_member(
         meta={"removed_user_id": str(membership.user_id), "role": membership.role},
         ip=client_ip(request),
     )
+    removed_user = membership.user_id
     await db.delete(membership)
     await db.commit()
+    await events.member_removed(current.tenant_id, removed_user)
 
 
 @router.post("/invite", response_model=InviteOut, status_code=201)

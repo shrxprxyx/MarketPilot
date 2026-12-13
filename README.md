@@ -47,10 +47,10 @@ endpoint) with per-call cost tracking and a monthly budget.
 | **Google** | Read-only OAuth for Analytics (GA4) and Search Console: tokens stored encrypted, a property and site chosen per client, 28 days of traffic and search numbers, the last good numbers kept when Google is unreachable, and a reconnect prompt when Google rejects the refresh token |
 | **Protection** | Per-user and per-tenant rate limits on strategy generation, uploads, re-index and search; structured JSON logs with request, tenant and job IDs and secret redaction |
 | **Onboarding** | A getting-started checklist on the dashboard (add a client, connect a model, generate a strategy) and a working New client button |
-| **Quality** | 1022 API tests (97% coverage, 80% enforced in CI), 597 web unit tests, 11 Playwright end-to-end tests including WCAG 2.1 A and AA axe scans, database-level isolation tests, a retrieval hit-rate evaluation, a load smoke script, CI on every push |
+| **Quality** | 1445 API tests (96.5% coverage, 80% enforced in CI), 869 web unit tests, 20 Playwright end-to-end tests including WCAG 2.1 A and AA axe scans, database-level isolation tests, a retrieval hit-rate evaluation, a load smoke script, CI on every push |
 
-Not built yet (see the [roadmap](#15-status-and-roadmap)): Kanban board and pushing tasks to it,
-PDF reports, WordPress/Trello/Asana integrations and notifications.
+Not built yet (see the [roadmap](#15-status-and-roadmap)): deployment, and the Phase 6 polish (seed
+data, the pitch and the demo rehearsal).
 
 ---
 
@@ -222,6 +222,7 @@ The API reads `.env` from the repository root (or `apps/api`); real environment 
 | `GOOGLE_REDIRECT_URI` | no | Must match the client's authorised redirect URI exactly: the web app's `/api/integrations/google/callback`, for example `http://localhost:3000/api/integrations/google/callback`. The browser is sent back to this address's origin after connecting. |
 | `RATE_LIMIT_SCALE` | no | Multiplies every per-user and per-tenant rate limit. Default `1`; leave it alone in production. The test suite raises it. |
 | `API_URL` (web) | no | Where Next.js proxies `/api/*`, default `http://localhost:8000/api/v1` |
+| `NEXT_PUBLIC_WS_URL` (web) | no | Where the board opens its live-updates WebSocket. A proxy cannot carry a WebSocket, so the page connects straight to the API: default `ws://<this host>:8000/api/v1/ws/tasks`. Set it to the API's public `wss://…/api/v1/ws/tasks` address when the API is on another host, and keep that site's address in `ALLOWED_ORIGINS`. If the socket is blocked the board says "Live updates are off" and re-reads itself every 30 seconds. |
 | `E2E_BASE_URL`, `E2E_DATABASE_URL` | tests | Playwright target and a `psql` URL for seeding (otherwise it uses `docker exec`) |
 
 ---
@@ -422,7 +423,7 @@ Registering creates an agency and makes you its **admin**. Roles are enforced on
 | SSRF through model base URLs | Only http and https; the host is resolved and checked before every request; link-local and metadata addresses always refused; loopback and private networks refused unless `ALLOW_PRIVATE_BASE_URLS=true`; redirects are not followed |
 | Prompt injection through documents | Knowledge text is delimited in `<source>` blocks, labelled as untrusted data, stripped of control characters, and cannot close its own block; the system prompt tells the model not to follow instructions found in sources |
 | Abuse of expensive endpoints | Per-user and per-tenant rate limits (Redis, fixed window) on strategy generation, upload, re-index and search return 429 with `Retry-After`; if Redis is down the limiter allows requests rather than blocking them |
-| Streams that cannot send an Authorization header | `POST /auth/stream-ticket` issues a 60-second, single-use ticket (stored hashed) that opens an SSE stream for the caller's own tenant only |
+| Streams that cannot send an Authorization header | `POST /auth/stream-ticket` issues a 60-second, single-use ticket (stored hashed) that opens an SSE stream or the board's WebSocket for the caller's own tenant only. The WebSocket also checks the `Origin` header against `ALLOWED_ORIGINS` before accepting, re-checks the membership every 5 minutes, and is closed at once when the member is removed |
 | Secrets in logs | Every log line is JSON with request, tenant and job IDs; API keys, bearer tokens, JWTs and password-style values are redacted, including in tracebacks |
 | Runaway AI spend | Monthly budget with a hard stop enforced in the gateway (server-side); unpriced models are refused while a hard stop is on |
 | Tampering with history | Audit log is append-only for the application role |
@@ -924,7 +925,8 @@ signed-in member of the agency; roles are listed in [section 7.4](#74-roles-and-
 | | `POST /auth/logout` | refresh token | Revoke the refresh token |
 | | `POST /auth/switch-tenant` | any | Move to another agency you belong to |
 | | `POST /auth/accept-invite` | invite token | Join an agency |
-| | `POST /auth/stream-ticket` | any | 60-second single-use ticket for opening an SSE stream |
+| | `POST /auth/stream-ticket` | any | 60-second single-use ticket for opening an SSE stream or the board's WebSocket |
+| Live board | `WebSocket /ws/tasks?ticket=` | any (ticket) | Board events (`task.created`, `task.updated`, `task.deleted`, `comment.created`) and who is on the board. Read only: changes still go through the REST routes. Closes `4401` (bad origin, ticket or used ticket), `4403` (no longer a member) or `4408` (frame over 4 KB or more than 20 a second) |
 | Me | `GET /me`, `GET /me/tenants` | any | Current identity; agencies you belong to |
 | Members | `GET /members`, `PATCH`/`DELETE /members/{id}` | admin | List, change role or status, remove |
 | | `POST /members/invite`, `GET /members/invites`, `DELETE /members/invites/{id}` | admin | Create, list, revoke invites |
@@ -971,11 +973,11 @@ Errors are RFC 7807 `application/problem+json`: `{ "status", "title", "detail" }
 
 | Layer | Tooling | What it covers | Count |
 | --- | --- | --- | --- |
-| API unit and integration | pytest, real Postgres and Redis, real embeddings | auth, RBAC, tenants and branding, invites, clients, knowledge and retrieval, jobs and SSE, rate limits, AI connections and gateway, provider contracts (streaming and embeddings against recorded responses), budget, strategies and grounding, tasks and calendar, content (generation, platform limits, voice and SEO scores, variations, workflow, export), the Kanban board, comments and notifications, team analytics, reports (data, charts, insights, PDF, share links), WordPress, Trello and Asana, audit log, logging and redaction, prompt safety, SSRF guard, worker model registration | 1430 tests (incl. isolation and eval), 96.8% coverage |
+| API unit and integration | pytest, real Postgres and Redis, real embeddings | auth, RBAC, tenants and branding, invites, clients, knowledge and retrieval, jobs and SSE, rate limits, AI connections and gateway, provider contracts (streaming and embeddings against recorded responses), budget, strategies and grounding, tasks and calendar, content (generation, platform limits, voice and SEO scores, variations, workflow, export), the Kanban board, comments and notifications, team analytics, reports (data, charts, insights, PDF, share links), WordPress, Trello and Asana, the live-updates socket (tickets, origin, fan-out between processes, presence, limits), audit log, logging and redaction, prompt safety, SSRF guard, worker model registration | 1445 tests (incl. isolation and eval), 96.5% coverage |
 | Database isolation | pytest as the non-owner role | forced RLS on every tenant table: own rows visible, other tenants' invisible, no-context default deny, cross-tenant insert/update/delete refused, pooled-connection safety | in `tests/isolation/` |
 | Static checks | ruff, mypy, ESLint, `tsc` | lint, types | CI gates |
-| Web unit | Vitest + Testing Library | components, hooks, schemas, nav rules, job streaming | 845 tests |
-| End to end | Playwright (Chromium) against the full stack and a stub LLM | AI models and usage; budget warning, hard stop and recovery; client section with knowledge; strategy with sources and cost; calendar item to content and the content workflow; dashboard checklist and agency settings; live indexing progress; WCAG 2.1 A and AA axe scans; scores with reasons, SEO suggestions and variations, with an axe scan and a 360 px check; the Kanban board (drag, filters, send to); team analytics; reports, the PDF and share links; WordPress and the integration cards | 19 tests |
+| Web unit | Vitest + Testing Library | components, hooks, schemas, nav rules, job streaming | 869 tests |
+| End to end | Playwright (Chromium) against the full stack and a stub LLM | AI models and usage; budget warning, hard stop and recovery; client section with knowledge; strategy with sources and cost; calendar item to content and the content workflow; dashboard checklist and agency settings; live indexing progress; WCAG 2.1 A and AA axe scans; scores with reasons, SEO suggestions and variations, with an axe scan and a 360 px check; the Kanban board (drag, filters, send to); team analytics; reports, the PDF and share links; WordPress and the integration cards; a card changed in one browser window appearing in a second one | 20 tests |
 | Load smoke | `apps/api/scripts/load_smoke.py` | 50 concurrent users on read endpoints plus 5 concurrent indexing jobs; p95 target 300 ms | run by hand |
 | Retrieval quality | `rag_eval` | hit rate at k on a golden question set | runs inside pytest |
 
@@ -1125,7 +1127,7 @@ flowchart LR
 | 2. AI core | AI gateway and BYOM UI, RAG ingestion and retrieval, usage tracking | Done: a strategy runs on the user's own key with sources and cost recorded |
 | 3. Audit engine | Crawler, SEO checks, PageSpeed, social import, competitors, Google OAuth | Done: website, social and competitor audits with AI insights, Google Analytics and Search Console, and audit results in the client's RAG index |
 | 4. Generators | Tasks, 30-day calendar, content, variations, SEO scoring, SSE progress | Done: audit to strategy to calendar to content works end to end, with sources and cost shown at each step; WordPress publishing and pushing tasks to the board are Phase 5 |
-| 5. Collaboration and reports | Kanban, real-time, analytics, PDF reports, WordPress, Trello, Asana | Not started |
+| 5. Collaboration and reports | Kanban, real-time, analytics, PDF reports, WordPress, Trello, Asana | Done: the board with live updates and presence in two windows, comments and notifications, team analytics, white-label PDF reports with month-over-month charts and share links, WordPress, Trello and Asana. Sending to a real Trello or Asana account and a real hosted WordPress site are still to check by hand |
 | 6. Polish | Seed data, accessibility, performance, docs, pitch | Not started (axe accessibility checks and a load smoke test already exist) |
 
 **Known gaps in what exists**

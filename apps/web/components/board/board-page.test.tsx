@@ -31,6 +31,15 @@ vi.mock("@/lib/queries/tasks", async (orig) => ({
   useUpdateBoardTask: () => ({ mutate: vi.fn(), mutateAsync: vi.fn(), isPending: false }),
   useDeleteBoardTask: () => ({ mutateAsync: vi.fn(), isPending: false }),
 }));
+// The socket is tested on its own; here the page only shows what it reports.
+let live: { status: string; users: { user_id: string; name: string; viewing: string }[] };
+const viewing: string[] = [];
+vi.mock("@/lib/realtime/use-live-board", () => ({
+  useLiveBoard: (v: string) => {
+    viewing.push(v);
+    return live;
+  },
+}));
 vi.mock("@/lib/queries/clients", () => ({
   useClients: () => ({
     data: { items: [{ id: "c1", name: "Acme" }, { id: "c2", name: "Beta" }] },
@@ -46,6 +55,8 @@ const signIn = (role: "admin" | "manager" | "member") =>
 beforeEach(() => {
   replace.mockReset();
   seen.length = 0;
+  viewing.length = 0;
+  live = { status: "live", users: [] };
   search = "";
   board = { data: { items: [{ id: "a" }], more: false }, isLoading: false, isError: false };
   signIn("manager");
@@ -149,5 +160,30 @@ describe("what the page says instead of a board", () => {
     board = { data: { items: [{ id: "a" }], more: true }, isLoading: false, isError: false };
     render(<BoardPage />);
     expect(screen.getByRole("status")).toHaveTextContent("Showing the first 200 cards");
+  });
+});
+
+describe("live updates", () => {
+  it("says whether it is live, and lists the others on the board but not the user", () => {
+    live = {
+      status: "live",
+      users: [
+        { user_id: "u", name: "e", viewing: "board" },
+        { user_id: "u2", name: "sam", viewing: "board" },
+      ],
+    };
+    signIn("admin");
+    render(<BoardPage />);
+    expect(screen.getByText("Live")).toBeInTheDocument();
+    const list = screen.getByRole("list", { name: "Also on the board" });
+    expect(list).toHaveTextContent("sam");
+    expect(list).not.toHaveTextContent(/\be\b/);
+  });
+
+  it("tells the socket which client it is looking at", () => {
+    search = "client_id=c2";
+    signIn("admin");
+    render(<BoardPage />);
+    expect(viewing.at(-1)).toBe("c2");
   });
 });

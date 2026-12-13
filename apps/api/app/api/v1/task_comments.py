@@ -7,7 +7,7 @@ from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query, Response
-from sqlalchemy import literal, select, tuple_
+from sqlalchemy import func, literal, select, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.dependencies import CurrentUser, get_current_user
@@ -19,6 +19,7 @@ from app.models.task import Task
 from app.models.task_comment import TaskComment
 from app.notifications import service
 from app.notifications.schemas import CommentIn, CommentListOut, CommentOut, CommentPatch
+from app.realtime import events
 
 router = APIRouter(tags=["task comments"])
 
@@ -112,7 +113,11 @@ async def create_comment(
     )
     await db.refresh(comment)
     out = CommentOut.model_validate(comment)
+    count = await db.scalar(
+        select(func.count()).select_from(TaskComment).where(TaskComment.task_id == task.id)
+    )
     await db.commit()
+    await events.comment_created(current.tenant_id, task.id, count or 0)
     return out
 
 
