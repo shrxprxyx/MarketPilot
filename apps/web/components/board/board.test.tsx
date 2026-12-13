@@ -318,6 +318,13 @@ describe("sending cards to another tool", () => {
     expect(screen.getByRole("checkbox", { name: "Select Card a" })).not.toBeChecked();
   });
 
+  it("keeps the selection bar pinned under the top bar, so it is in view after ticking cards further down", async () => {
+    const user = userEvent.setup();
+    view();
+    await user.click(screen.getByRole("checkbox", { name: "Select Card a" }));
+    expect(screen.getByRole("region", { name: "Selected cards" })).toHaveClass("sticky", "top-16");
+  });
+
   it("clears the picks from the bar", async () => {
     const user = userEvent.setup();
     view();

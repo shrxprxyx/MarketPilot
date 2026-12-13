@@ -131,7 +131,8 @@ export function Board({
   return (
     <>
       {canPlan && chosen.length > 0 && (
-        <div role="region" aria-label="Selected cards" className="mb-3 flex flex-wrap items-center gap-3 rounded-md border bg-muted/30 px-3 py-2 text-sm">
+        // Stays in view under the top bar (h-16), so it is still there after ticking cards further down.
+        <div role="region" aria-label="Selected cards" className="sticky top-16 z-20 mb-3 flex flex-wrap items-center gap-3 rounded-md border bg-background px-3 py-2 text-sm shadow-sm">
           <span aria-live="polite">{chosen.length} selected</span>
           <Button size="sm" disabled={chosen.length > MAX_SEND} onClick={() => setSending(chosen)}>
             Send to…
