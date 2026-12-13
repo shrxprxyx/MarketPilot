@@ -293,13 +293,13 @@ describe("sending cards to another tool", () => {
     view(false, [card("a", "todo", { links: [{ provider: "trello", external_url: "https://trello.com/c/x" }] })]);
     expect(screen.getByRole("link", { name: "Open Card a in Trello" })).toBeInTheDocument();
     expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /Send .* to/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Send to…/ })).not.toBeInTheDocument();
   });
 
   it("sends one card from its own button", async () => {
     const user = userEvent.setup();
     view();
-    await user.click(screen.getByRole("button", { name: "Send Card b to…" }));
+    await user.click(screen.getByRole("button", { name: "Send to… Card b" }));
     expect(screen.getByRole("dialog", { name: "Send to" })).toHaveTextContent("Card b");
     expect(screen.queryByRole("region", { name: "Selected cards" })).not.toBeInTheDocument();
   });

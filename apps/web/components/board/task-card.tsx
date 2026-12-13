@@ -114,7 +114,7 @@ export function TaskCard({
               type="button"
               variant="ghost"
               size="xs"
-              aria-label={`Send ${task.title} to…`}
+              aria-label={`Send to… ${task.title}`} // starts with the visible text, as accessibility checks require
               onClick={onSend}
               className="ml-auto"
             >
