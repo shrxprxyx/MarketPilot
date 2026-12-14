@@ -7,7 +7,7 @@ the agency's own RLS context, using the same models the app uses."""
 
 import asyncio
 import sys
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 from uuid import UUID
@@ -19,6 +19,7 @@ from sqlalchemy import func, select  # noqa: E402
 import app.db.base_imports  # noqa: E402, F401 - registers every model
 import app.db.engine as db_engine  # noqa: E402
 from app.db.rls import set_rls_context  # noqa: E402
+from app.models.audit import Audit, AuditFinding
 from app.models.calendar_item import CalendarItem  # noqa: E402
 from app.models.content import ContentPiece, ContentVariation  # noqa: E402
 from app.models.strategy import Strategy  # noqa: E402
@@ -234,6 +235,65 @@ BLOG_ALT = "Pour over is the simplest way to taste a single origin coffee. Here 
 SOCIAL_BODY = "Roast day at Juniper. Today: the Huila lot, red apple and brown sugar. Shipped fresh on Wednesday. #singleorigin #freshroasted"
 
 
+# (code, category, severity, title, detail, recommendation, metric)
+FINDINGS: list[tuple[str, str, str, str, str, str, dict[str, Any]]] = [
+    (
+        "broken_internal_link",
+        "links",
+        "high",
+        "3 internal links return 404",
+        "The pages /blog/old-roast-guide, /shop/archive and /about-us/team no longer exist.",
+        "Redirect each address to its replacement or remove the links.",
+        {"count": 3},
+    ),
+    (
+        "title_missing",
+        "on_page",
+        "high",
+        "2 pages have no title",
+        "The cart and the gift card page have no <title> element.",
+        "Add a unique title of 50 to 60 characters to each page.",
+        {"count": 2},
+    ),
+    (
+        "meta_description_missing",
+        "on_page",
+        "medium",
+        "9 pages have no meta description",
+        "Search results will show whatever text the engine picks.",
+        "Write a 140 to 160 character description for each page.",
+        {"count": 9},
+    ),
+    (
+        "image_alt_missing",
+        "on_page",
+        "medium",
+        "14 images have no alt text",
+        "Most are product photos on the shop page.",
+        "Describe each product photo in a short phrase.",
+        {"count": 14},
+    ),
+    (
+        "sitemap_missing",
+        "technical",
+        "medium",
+        "No sitemap found",
+        "Neither /sitemap.xml nor robots.txt points to one.",
+        "Publish a sitemap and reference it in robots.txt.",
+        {},
+    ),
+    (
+        "page_too_large",
+        "mobile",
+        "low",
+        "The home page is 3.2 MB",
+        "The hero image is not compressed.",
+        "Serve the hero image as WebP at a smaller size.",
+        {"bytes": 3355443},
+    ),
+]
+
+
 async def seed_generated(
     tenant_id: UUID, client_id: UUID, admin_id: UUID, manager_id: UUID | None, today: date
 ) -> None:
@@ -247,6 +307,26 @@ async def seed_generated(
         if existing:
             return
         common = {"tenant_id": tenant_id, "client_id": client_id}
+        now = datetime.now(UTC)
+        audit = Audit(
+            **common, type="website", url="https://juniper-coffee.example.com", status="done",
+            score=71, created_by=admin_id, started_at=now - timedelta(minutes=2), finished_at=now,
+            summary={
+                "categories": {"technical": 80, "on_page": 58, "links": 70, "mobile": 88},
+                "severity_counts": {"high": 2, "medium": 3, "low": 1},
+                "pages_crawled": 38, "external_links_checked": 21, "truncated": False,
+                "skipped_by_robots": 0, "robots_present": True, "sitemap_present": False,
+                "sitemap_urls": [], "pagespeed": {"status": "skipped"},
+            },
+            raw={"pages": []},
+        )  # fmt: skip
+        db.add(audit)
+        await db.flush()
+        for code, category, severity, title, detail, fix, metric in FINDINGS:
+            db.add(AuditFinding(
+                tenant_id=tenant_id, audit_id=audit.id, code=code, category=category,
+                severity=severity, title=title, detail=detail, recommendation=fix, metric=metric,
+            ))  # fmt: skip
         strategy = Strategy(
             **common, month=month, version=1, status="draft", plan=PLAN,
             provider="sample", model_used="sample-data", sources=[], warnings=[],
@@ -303,7 +383,7 @@ async def seed_generated(
                 meta={"hashtags": ["#singleorigin", "#freshroasted"]}, is_selected=True),
         ])  # fmt: skip
     print(
-        f"added strategy {month} v1 with {len(TASKS)} tasks, {len(CALENDAR)} calendar items, 2 content pieces"
+        f"added strategy {month} v1 with an audit, {len(TASKS)} tasks, {len(CALENDAR)} calendar items, 2 content pieces"
     )
 
 

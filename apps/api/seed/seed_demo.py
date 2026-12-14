@@ -246,6 +246,51 @@ def seed_board(http: httpx.Client, admin: dict[str, str], client_id: str) -> Non
     print("added 2 comments")
 
 
+DOCUMENTS = [
+    (
+        "Juniper brand story",
+        "Juniper Coffee Roasters is a small-batch roaster in Portland. We buy single origin lots "
+        "directly from farms, pay before harvest, and roast to order every Tuesday. Orders ship "
+        "on Wednesday so coffee arrives within five days of roasting. Our voice is warm and "
+        "plain-spoken. We name the farm, give one brewing tip, and never use hype words.",
+    ),
+    (
+        "Sourcing and sustainability",
+        "This season's lots: Huila, Colombia (red apple, brown sugar) and Yirgacheffe, Ethiopia "
+        "(jasmine, lemon). We pay farms 30 percent above fair trade minimums and publish the price "
+        "we paid for each lot. Packaging is compostable and shipping is carbon neutral.",
+    ),
+    (
+        "Subscriptions FAQ",
+        "Subscriptions ship every two or four weeks. You can pause, skip or cancel before the "
+        "Monday cutoff. A 250 g bag costs 16 dollars and a 1 kg bag costs 52 dollars. The first "
+        "bag of a new subscription ships with a free brewing guide.",
+    ),
+]
+
+
+def seed_knowledge(http: httpx.Client, admin: dict[str, str], client_id: str) -> None:
+    """Indexed by the worker, so the strategy and content have real documents behind them."""
+    have = check(http.get(f"/clients/{client_id}/documents", headers=admin), "documents")
+    titles = {d["title"] for d in have.json()["items"]}
+    for title, text in DOCUMENTS:
+        if title not in titles:
+            body = {"title": title, "text": text, "source_type": "brand_doc"}
+            check(http.post(f"/clients/{client_id}/documents", json=body, headers=admin), title)
+            print(f"added document {title!r}")
+
+
+def seed_report(http: httpx.Client, admin: dict[str, str], client_id: str) -> None:
+    """Built by the worker (the real PDF), for the current month."""
+    have = check(http.get(f"/clients/{client_id}/reports", headers=admin), "reports")
+    if have.json()["items"]:
+        return
+    month = date.today().strftime("%Y-%m")
+    body = {"month": month}
+    check(http.post(f"/clients/{client_id}/reports", json=body, headers=admin), "report")
+    print(f"queued report for {month} (the worker builds it)")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--base-url", default="http://localhost:8000/api/v1")
@@ -256,6 +301,8 @@ def main() -> None:
             ensure_person(http, admin, email, role)
         client_id = ensure_client(http, admin)
         seed_board(http, admin, client_id)
+        seed_knowledge(http, admin, client_id)
+        seed_report(http, admin, client_id)
         me = check(http.get("/me", headers=admin), "me").json()
         people = check(http.get("/tasks/assignees", headers=admin), "assignees").json()["items"]
         manager = next((a["user_id"] for a in people if a["email"] == PEOPLE["manager"]), None)
