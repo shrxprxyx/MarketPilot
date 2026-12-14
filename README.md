@@ -1108,7 +1108,7 @@ Notes:
 
 ## 15. Status and roadmap
 
-The SRS delivers the product in six phases. Phases 1 to 4 are complete: the foundation, the AI core, the audit engine and the generators.
+The SRS delivers the product in six phases. Phases 1 to 5 are complete: the foundation, the AI core, the audit engine, the generators, and collaboration and reports.
 
 ```mermaid
 flowchart LR
@@ -1118,7 +1118,7 @@ flowchart LR
     p4 --> p5["Phase 5<br/>Collaboration and reports<br/>Kanban, real time, PDF,<br/>WordPress, Trello, Asana"]
     p5 --> p6["Phase 6<br/>Polish<br/>seed data, accessibility,<br/>performance, docs, demo"]
     classDef done fill:#1f6f43,stroke:#14502f,color:#ffffff
-    class p1,p2,p3,p4 done
+    class p1,p2,p3,p4,p5 done
 ```
 
 | Phase | Focus | State |
@@ -1126,15 +1126,15 @@ flowchart LR
 | 1. Foundation | Monorepo, Compose stack, auth, tenants, RBAC, RLS, isolation tests, CI | Done (deployment not done) |
 | 2. AI core | AI gateway and BYOM UI, RAG ingestion and retrieval, usage tracking | Done: a strategy runs on the user's own key with sources and cost recorded |
 | 3. Audit engine | Crawler, SEO checks, PageSpeed, social import, competitors, Google OAuth | Done: website, social and competitor audits with AI insights, Google Analytics and Search Console, and audit results in the client's RAG index |
-| 4. Generators | Tasks, 30-day calendar, content, variations, SEO scoring, SSE progress | Done: audit to strategy to calendar to content works end to end, with sources and cost shown at each step; WordPress publishing and pushing tasks to the board are Phase 5 |
+| 4. Generators | Tasks, 30-day calendar, content, variations, SEO scoring, SSE progress | Done: audit to strategy to calendar to content works end to end, with sources and cost shown at each step; WordPress publishing and pushing tasks to the board came in Phase 5 |
 | 5. Collaboration and reports | Kanban, real-time, analytics, PDF reports, WordPress, Trello, Asana | Done: the board with live updates and presence in two windows, comments and notifications, team analytics, white-label PDF reports with month-over-month charts and share links, WordPress, Trello and Asana. Sending to a real Trello or Asana account and a real hosted WordPress site are still to check by hand |
 | 6. Polish | Seed data, accessibility, performance, docs, pitch | Not started (axe accessibility checks and a load smoke test already exist) |
 
 **Known gaps in what exists**
 
-- Not yet checked by hand: demo steps 5 and 6 with a real model key. The end-to-end tests use a stub model.
-- Not built: notifications, and pushing strategy tasks to a Kanban board (FR-STR-05, Phase 5).
-- Content is not published to WordPress yet (FR-CON-07, Phase 5): a manager marks it published and may record the address by hand. Variation results are typed in, not imported or charted.
+- Not yet checked by hand: demo steps 5 and 6 with a real model key, AI report insights with a real key, and the end-to-end demo run. The end-to-end tests use a stub model.
+- Not yet checked against real accounts: sending to Trello and Asana (sign-in was checked against the real servers), and publishing to a real hosted WordPress site (checked on a local WordPress with Yoast and Rank Math). The PDF's visual look and presence with two different people are also still to check by eye. See `docs/phase-5/manual-checks.md`.
+- Variation results are typed in, not imported or charted.
 - A new variation is scored when it is chosen as the winner, not when it is written, so the others show no score; the judge costs one model call each time a text edit changes the text.
 - Variations are written inside the request (one model call each), so four blog variations can take a minute; they are not a background job.
 - Internal link suggestions cover the pages of the client's latest website audit, which a crawl caps at 100. A link is added at the end of the text, not at the best place in it.
