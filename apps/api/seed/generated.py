@@ -21,9 +21,11 @@ import app.db.engine as db_engine  # noqa: E402
 from app.db.rls import set_rls_context  # noqa: E402
 from app.models.audit import Audit, AuditFinding
 from app.models.calendar_item import CalendarItem  # noqa: E402
-from app.models.content import ContentPiece, ContentVariation  # noqa: E402
+from app.models.content import ContentPiece, ContentVariation
+from app.models.document import Document, DocumentChunk  # noqa: E402
 from app.models.strategy import Strategy  # noqa: E402
-from app.models.strategy_task import StrategyTask  # noqa: E402
+from app.models.strategy_task import StrategyTask
+from app.models.usage_log import UsageLog  # noqa: E402
 
 PLAN: dict[str, Any] = {
     "summary": (
@@ -294,6 +296,35 @@ FINDINGS: list[tuple[str, str, str, str, str, str, dict[str, Any]]] = [
 ]
 
 
+# (task type, tokens in, tokens out, cost in USD, latency in ms): what the sample pieces "cost"
+USAGE = [
+    ("strategy", 5200, 1800, "0.041000", 14800),
+    ("content", 3100, 1500, "0.028000", 9600),
+    ("content", 900, 200, "0.004000", 2100),
+    ("analysis", 2400, 600, "0.012000", 5200),
+]
+
+
+async def _snapshot(db: Any, client_id: UUID) -> list[dict[str, str]]:
+    """The first chunk of each indexed document, in the shape strategies and content store."""
+    rows = await db.execute(
+        select(DocumentChunk, Document)
+        .join(Document, Document.id == DocumentChunk.document_id)
+        .where(DocumentChunk.client_id == client_id, DocumentChunk.chunk_index == 0)
+        .order_by(Document.title)
+    )
+    return [
+        {
+            "chunk_id": str(chunk.id),
+            "document_id": str(doc.id),
+            "document_title": doc.title,
+            "source_type": doc.source_type,
+            "excerpt": chunk.text[:240],
+        }
+        for chunk, doc in rows.all()
+    ]
+
+
 async def seed_generated(
     tenant_id: UUID, client_id: UUID, admin_id: UUID, manager_id: UUID | None, today: date
 ) -> None:
@@ -307,6 +338,7 @@ async def seed_generated(
         if existing:
             return
         common = {"tenant_id": tenant_id, "client_id": client_id}
+        sources = await _snapshot(db, client_id)
         now = datetime.now(UTC)
         audit = Audit(
             **common, type="website", url="https://juniper-coffee.example.com", status="done",
@@ -329,8 +361,8 @@ async def seed_generated(
             ))  # fmt: skip
         strategy = Strategy(
             **common, month=month, version=1, status="draft", plan=PLAN,
-            provider="sample", model_used="sample-data", sources=[], warnings=[],
-            tokens_in=0, tokens_out=0, cost_usd=None, created_by=admin_id,
+            provider="sample", model_used="sample-data", sources=sources, warnings=[],
+            tokens_in=5200, tokens_out=1800, cost_usd="0.041", created_by=admin_id,
         )  # fmt: skip
         db.add(strategy)
         await db.flush()
@@ -350,6 +382,12 @@ async def seed_generated(
             db.add(item)
             items.append(item)
         await db.flush()
+        for task_type, tin, tout, cost, ms in USAGE:
+            db.add(UsageLog(
+                tenant_id=tenant_id, client_id=client_id, provider="sample", task_type=task_type,
+                model="sample-data", tokens_in=tin, tokens_out=tout, cost_usd=cost,
+                latency_ms=ms, created_by=admin_id,
+            ))  # fmt: skip
         blog = ContentPiece(
             **common, strategy_id=strategy.id, calendar_item_id=items[2].id, type="blog",
             title="How to brew a better pour over", status="approved",
@@ -360,14 +398,15 @@ async def seed_generated(
                 {"heading": "Brew it", "points": ["Bloom", "Pour", "Time it"]},
                 {"heading": "Make it a habit", "points": ["Fresh roasted", "Subscription"]},
             ]},
-            approved_by=manager_id or admin_id, sources=[], provider="sample",
-            model_used="sample-data", tokens_in=0, tokens_out=0, created_by=admin_id,
+            approved_by=manager_id or admin_id, sources=sources, provider="sample",
+            model_used="sample-data", tokens_in=3100, tokens_out=1500, cost_usd="0.028", created_by=admin_id,
         )  # fmt: skip
         social = ContentPiece(
             **common, strategy_id=strategy.id, calendar_item_id=items[1].id, type="social",
             platform="instagram", title="Roast day at Juniper", status="draft",
-            target_keyword="fresh roasted coffee", seo_score=74, voice_score=91, sources=[],
-            provider="sample", model_used="sample-data", tokens_in=0, tokens_out=0,
+            target_keyword="fresh roasted coffee", seo_score=74, voice_score=91, sources=sources,
+            provider="sample", model_used="sample-data", tokens_in=900, tokens_out=200,
+            cost_usd="0.004",
             created_by=admin_id,
         )  # fmt: skip
         db.add_all([blog, social])
@@ -383,7 +422,7 @@ async def seed_generated(
                 meta={"hashtags": ["#singleorigin", "#freshroasted"]}, is_selected=True),
         ])  # fmt: skip
     print(
-        f"added strategy {month} v1 with an audit, {len(TASKS)} tasks, {len(CALENDAR)} calendar items, 2 content pieces"
+        f"added strategy {month} v1 with an audit, {len(TASKS)} tasks, {len(CALENDAR)} calendar items, 2 content pieces, {len(sources)} sources, {len(USAGE)} usage rows"
     )
 
 

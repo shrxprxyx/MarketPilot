@@ -11,6 +11,7 @@ cards and clients that already exist. Needs no model key. Run it against a devel
 
 import argparse
 import sys
+import time
 from datetime import date, timedelta
 
 import httpx
@@ -280,6 +281,20 @@ def seed_knowledge(http: httpx.Client, admin: dict[str, str], client_id: str) ->
             print(f"added document {title!r}")
 
 
+def wait_for_documents(http: httpx.Client, admin: dict[str, str], client_id: str) -> None:
+    """The strategy's sources come from indexed chunks, so wait for the worker (up to 3 minutes)."""
+    deadline = time.monotonic() + 180
+    while time.monotonic() < deadline:
+        items = check(http.get(f"/clients/{client_id}/documents", headers=admin), "docs").json()
+        states = {d["status"] for d in items["items"]}
+        if states <= {"ready"}:
+            return
+        if "failed" in states:
+            die("a document failed to index; is the worker running and up to date?")
+        time.sleep(2)
+    die("documents are still not indexed after 3 minutes; is the Celery worker running?")
+
+
 def seed_report(http: httpx.Client, admin: dict[str, str], client_id: str) -> None:
     """Built by the worker (the real PDF), for the current month."""
     have = check(http.get(f"/clients/{client_id}/reports", headers=admin), "reports")
@@ -303,6 +318,7 @@ def main() -> None:
         seed_board(http, admin, client_id)
         seed_knowledge(http, admin, client_id)
         seed_report(http, admin, client_id)
+        wait_for_documents(http, admin, client_id)
         me = check(http.get("/me", headers=admin), "me").json()
         people = check(http.get("/tasks/assignees", headers=admin), "assignees").json()["items"]
         manager = next((a["user_id"] for a in people if a["email"] == PEOPLE["manager"]), None)
