@@ -84,7 +84,7 @@ CARDS = [
         4,
     ),
     (
-        "Review the Instagram calendar for March",
+        "Review the Instagram calendar for this month",
         "Check tone against the brand profile.",
         "review",
         "p3",
@@ -93,7 +93,7 @@ CARDS = [
         1,
     ),
     (
-        "Approve the March strategy",
+        "Approve this month's strategy",
         "Approve version 1 so tasks can be pushed.",
         "review",
         "p2",
@@ -229,7 +229,7 @@ def seed_board(http: httpx.Client, admin: dict[str, str], client_id: str) -> Non
             [],
         ),
         (
-            "Approve the March strategy",
+            "Approve this month's strategy",
             "Can you look at the channel mix before Friday?",
             [manager] if manager else [],
         ),
@@ -256,6 +256,12 @@ def main() -> None:
             ensure_person(http, admin, email, role)
         client_id = ensure_client(http, admin)
         seed_board(http, admin, client_id)
+        me = check(http.get("/me", headers=admin), "me").json()
+        people = check(http.get("/tasks/assignees", headers=admin), "assignees").json()["items"]
+        manager = next((a["user_id"] for a in people if a["email"] == PEOPLE["manager"]), None)
+    from generated import run  # noqa: PLC0415 - imports the app, which the API-only steps do not need
+
+    run(me["tenant_id"], client_id, me["user_id"], manager)
     print(f"done. Sign in as {ADMIN} / {PASSWORD}")
 
 

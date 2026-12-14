@@ -1,0 +1,320 @@
+# ruff: noqa: E501
+"""Phase 6 part 2: the artifacts the app normally makes with a model call, written as fixed
+sample data so the demo needs no model key. Called by seed_demo.py after the board is seeded.
+
+These rows are inserted directly (there is no endpoint that accepts a finished strategy), inside
+the agency's own RLS context, using the same models the app uses."""
+
+import asyncio
+import sys
+from datetime import date, timedelta
+from pathlib import Path
+from typing import Any
+from uuid import UUID
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from sqlalchemy import func, select  # noqa: E402
+
+import app.db.base_imports  # noqa: E402, F401 - registers every model
+import app.db.engine as db_engine  # noqa: E402
+from app.db.rls import set_rls_context  # noqa: E402
+from app.models.calendar_item import CalendarItem  # noqa: E402
+from app.models.content import ContentPiece, ContentVariation  # noqa: E402
+from app.models.strategy import Strategy  # noqa: E402
+from app.models.strategy_task import StrategyTask  # noqa: E402
+
+PLAN: dict[str, Any] = {
+    "summary": (
+        "Grow subscription sign-ups by turning Juniper's sourcing stories into a weekly rhythm: "
+        "one search-focused blog post, two Instagram posts and one newsletter every week."
+    ),
+    "objectives": [
+        {
+            "title": "Grow online subscriptions",
+            "kpis": [
+                {"name": "New subscriptions", "target": "40 in the month"},
+                {"name": "Newsletter sign-ups", "target": "250 in the month"},
+            ],
+        },
+        {
+            "title": "Rank for single origin coffee",
+            "kpis": [{"name": "Pages in the top 20 for the target keyword", "target": "3"}],
+        },
+    ],
+    "channels": [
+        {"name": "Blog", "rationale": "Brewing guides capture search traffic that converts."},
+        {
+            "name": "Instagram",
+            "rationale": "Roast-day photos fit the brand and drive repeat visits.",
+        },
+        {"name": "Email", "rationale": "Subscribers are the highest-value audience."},
+    ],
+    "risks": [
+        {
+            "risk": "Harvest delays change the lots on offer",
+            "mitigation": "Keep two backup lots and plan posts around the origin, not the lot.",
+        }
+    ],
+}
+
+# (title, description, priority, effort hours, role, due in days, depends on positions)
+TASKS: list[tuple[str, str, str, float, str, int, list[int]]] = [
+    (
+        "Audit product page titles",
+        "List pages missing origin or roast level.",
+        "p1",
+        2,
+        "member",
+        3,
+        [],
+    ),
+    (
+        "Write the brewing guide post",
+        "1,200 words on pour over, one tip per section.",
+        "p1",
+        5,
+        "member",
+        8,
+        [0],
+    ),
+    (
+        "Photograph this week's roast",
+        "Six frames for the feed and the newsletter.",
+        "p2",
+        3,
+        "member",
+        5,
+        [],
+    ),
+    (
+        "Set up the weekly newsletter template",
+        "Header, lot of the week, one call to action.",
+        "p2",
+        2.5,
+        "manager",
+        4,
+        [],
+    ),
+    (
+        "Review drafts against the brand profile",
+        "Check tone and banned terms before publishing.",
+        "p3",
+        1.5,
+        "manager",
+        12,
+        [1, 3],
+    ),
+    (
+        "Report subscription results",
+        "Pull sign-ups and sessions for the month-end report.",
+        "p3",
+        2,
+        "manager",
+        28,
+        [4],
+    ),
+]
+
+# (day, channel, format, topic, keyword, call to action, funnel stage)
+CALENDAR: list[tuple[int, str, str, str, str, str, str]] = [
+    (
+        2,
+        "email",
+        "newsletter",
+        "Meet this month's lot",
+        "single origin coffee",
+        "Order the lot",
+        "consideration",
+    ),
+    (
+        4,
+        "instagram",
+        "photo post",
+        "Roast day behind the scenes",
+        "fresh roasted coffee",
+        "Visit the shop",
+        "awareness",
+    ),
+    (
+        7,
+        "blog",
+        "how-to guide",
+        "How to brew a better pour over",
+        "pour over coffee",
+        "Start a subscription",
+        "consideration",
+    ),
+    (
+        9,
+        "email",
+        "newsletter",
+        "Three ways to taste the difference",
+        "single origin coffee",
+        "Order the lot",
+        "consideration",
+    ),
+    (
+        11,
+        "instagram",
+        "carousel",
+        "From farm to cup: Huila",
+        "single origin coffee",
+        "Read the story",
+        "awareness",
+    ),
+    (
+        14,
+        "linkedin",
+        "article",
+        "Why we pay farms before harvest",
+        "ethical coffee sourcing",
+        "Read more",
+        "awareness",
+    ),
+    (
+        16,
+        "email",
+        "newsletter",
+        "Subscriber-only brewing tips",
+        "coffee subscription",
+        "Manage your plan",
+        "retention",
+    ),
+    (
+        18,
+        "blog",
+        "listicle",
+        "Five beans to try this season",
+        "best coffee beans",
+        "Shop the range",
+        "conversion",
+    ),
+    (
+        21,
+        "instagram",
+        "reel",
+        "Grind size in 30 seconds",
+        "coffee grind size",
+        "Save for later",
+        "awareness",
+    ),
+    (
+        25,
+        "email",
+        "newsletter",
+        "Last call for this month's lot",
+        "coffee subscription",
+        "Subscribe today",
+        "conversion",
+    ),
+]
+
+BLOG_BODY = """## Why pour over rewards patience
+
+Pour over lets you taste what a single origin coffee is really doing. Juniper's Huila lot gives red apple and brown sugar when the water is just off the boil.
+
+## What you need
+
+- 18 g of fresh roasted coffee, ground medium
+- 300 g of water at 94 degrees
+- A scale and a gooseneck kettle
+
+## Brew it
+
+1. Wet the filter and the grounds, then wait 30 seconds.
+2. Pour in slow circles up to 300 g.
+3. Aim to finish in about three minutes. Too fast, grind finer.
+
+## Make it a habit
+
+Fresh roasted beans make the biggest difference. A Juniper subscription ships on the day we roast.
+"""
+BLOG_ALT = "Pour over is the simplest way to taste a single origin coffee. Here is the recipe we use at Juniper, step by step, with one tip for every stage."
+SOCIAL_BODY = "Roast day at Juniper. Today: the Huila lot, red apple and brown sugar. Shipped fresh on Wednesday. #singleorigin #freshroasted"
+
+
+async def seed_generated(
+    tenant_id: UUID, client_id: UUID, admin_id: UUID, manager_id: UUID | None, today: date
+) -> None:
+    month = today.strftime("%Y-%m")
+    first = today.replace(day=1)
+    async with db_engine.AsyncSessionLocal() as db, db.begin():
+        await set_rls_context(db, tenant_id=tenant_id, user_id=admin_id)
+        existing = await db.scalar(
+            select(func.count()).select_from(Strategy).where(Strategy.client_id == client_id)
+        )
+        if existing:
+            return
+        common = {"tenant_id": tenant_id, "client_id": client_id}
+        strategy = Strategy(
+            **common, month=month, version=1, status="draft", plan=PLAN,
+            provider="sample", model_used="sample-data", sources=[], warnings=[],
+            tokens_in=0, tokens_out=0, cost_usd=None, created_by=admin_id,
+        )  # fmt: skip
+        db.add(strategy)
+        await db.flush()
+        for position, (title, text, prio, hours, role, due, deps) in enumerate(TASKS):
+            db.add(StrategyTask(
+                **common, strategy_id=strategy.id, position=position, title=title,
+                description=text, priority=prio, effort_hours=hours, suggested_role=role,
+                due_date=first + timedelta(days=due), depends_on=deps,
+            ))  # fmt: skip
+        items = []
+        for position, (day, channel, fmt, topic, keyword, cta, stage) in enumerate(CALENDAR):
+            item = CalendarItem(
+                **common, strategy_id=strategy.id, position=position,
+                publish_date=first + timedelta(days=day - 1), channel=channel, format=fmt,
+                topic=topic, target_keyword=keyword, call_to_action=cta, funnel_stage=stage,
+            )  # fmt: skip
+            db.add(item)
+            items.append(item)
+        await db.flush()
+        blog = ContentPiece(
+            **common, strategy_id=strategy.id, calendar_item_id=items[2].id, type="blog",
+            title="How to brew a better pour over", status="approved",
+            target_keyword="pour over coffee", seo_score=82, voice_score=88,
+            outline={"title": "How to brew a better pour over", "sections": [
+                {"heading": "Why pour over rewards patience", "points": ["Taste the origin"]},
+                {"heading": "What you need", "points": ["Beans", "Water", "Scale"]},
+                {"heading": "Brew it", "points": ["Bloom", "Pour", "Time it"]},
+                {"heading": "Make it a habit", "points": ["Fresh roasted", "Subscription"]},
+            ]},
+            approved_by=manager_id or admin_id, sources=[], provider="sample",
+            model_used="sample-data", tokens_in=0, tokens_out=0, created_by=admin_id,
+        )  # fmt: skip
+        social = ContentPiece(
+            **common, strategy_id=strategy.id, calendar_item_id=items[1].id, type="social",
+            platform="instagram", title="Roast day at Juniper", status="draft",
+            target_keyword="fresh roasted coffee", seo_score=74, voice_score=91, sources=[],
+            provider="sample", model_used="sample-data", tokens_in=0, tokens_out=0,
+            created_by=admin_id,
+        )  # fmt: skip
+        db.add_all([blog, social])
+        await db.flush()
+        t = tenant_id
+        db.add_all([
+            ContentVariation(tenant_id=t, content_piece_id=blog.id, label="A", body=BLOG_BODY,
+                meta={"meta_description": "Brew a better pour over with a simple recipe and one tip per step.", "angle": "Step by step"},
+                is_selected=True),
+            ContentVariation(tenant_id=t, content_piece_id=blog.id, label="B", body=BLOG_ALT,
+                meta={"meta_description": "The Juniper pour over recipe, step by step.", "angle": "Short intro"}),
+            ContentVariation(tenant_id=t, content_piece_id=social.id, label="A", body=SOCIAL_BODY,
+                meta={"hashtags": ["#singleorigin", "#freshroasted"]}, is_selected=True),
+        ])  # fmt: skip
+    print(
+        f"added strategy {month} v1 with {len(TASKS)} tasks, {len(CALENDAR)} calendar items, 2 content pieces"
+    )
+
+
+def run(tenant_id: str, client_id: str, admin_id: str, manager_id: str | None) -> None:
+    async def go() -> None:
+        try:
+            await seed_generated(
+                UUID(tenant_id), UUID(client_id), UUID(admin_id),
+                UUID(manager_id) if manager_id else None, date.today(),
+            )  # fmt: skip
+        finally:
+            await db_engine.engine.dispose()
+
+    asyncio.run(go())
