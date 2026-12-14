@@ -194,7 +194,13 @@ pnpm install
 pnpm dev                                                         # http://localhost:3000
 ```
 
-Then open <http://localhost:3000/register>, create an agency, add a model connection under
+**Demo in one command:** `scripts/demo.sh` does all of the above (creates `.env` with new secrets, starts
+Postgres, Redis and the worker, migrates, starts the API and web app, and seeds the demo agency "Harbor &
+Pine Studio" with a client, board, strategy, content, audit and report). Sign in as
+`admin.demo@example.com` / `DemoPass-2026!`. `scripts/demo.sh --reset` rebuilds the demo data from scratch.
+Logs are in `.demo/`.
+
+Otherwise, open <http://localhost:3000/register>, create an agency, add a model connection under
 **AI models**, create a client, add knowledge documents, and generate a strategy from the client's
 **Strategy** tab. Interactive API docs are at <http://localhost:8000/docs>.
 

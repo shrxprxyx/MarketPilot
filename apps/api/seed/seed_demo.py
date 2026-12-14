@@ -6,7 +6,8 @@
 Creates the agency "Harbor & Pine Studio" with an admin, a manager and a member, one client with a
 brand profile, and a populated board. Everything goes through the same endpoints the web app uses,
 so RBAC, validation and RLS apply. Safe to run twice: it logs in instead of registering and skips
-cards and clients that already exist. Needs no model key. Run it against a development database.
+what already exists. --reset deletes the agency first. Needs no model key, but the worker must be
+running. Run it against a development database.
 """
 
 import argparse
@@ -306,11 +307,24 @@ def seed_report(http: httpx.Client, admin: dict[str, str], client_id: str) -> No
     print(f"queued report for {month} (the worker builds it)")
 
 
+def reset(http: httpx.Client) -> None:
+    """Deletes the demo agency and everything in it, so the seed starts from nothing."""
+    token = sign_in(http, ADMIN)
+    if not token:
+        return
+    r = http.request("DELETE", "/tenant", json={"confirm_name": AGENCY}, headers=auth(token))
+    check(r, "delete the demo agency")
+    print(f"deleted {AGENCY}")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--base-url", default="http://localhost:8000/api/v1")
+    parser.add_argument("--reset", action="store_true", help="delete the demo agency first")
     args = parser.parse_args()
     with httpx.Client(base_url=args.base_url, timeout=30) as http:
+        if args.reset:
+            reset(http)
         admin = auth(ensure_admin(http))
         for role, email in PEOPLE.items():
             ensure_person(http, admin, email, role)
