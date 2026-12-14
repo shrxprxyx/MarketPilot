@@ -29,6 +29,9 @@ export function useLiveBoard(viewing: string): { status: LiveStatus; users: Pres
       // The user's own move is shown at once and settles by itself when the API answers; an
       // event in between would only be stale, and that settling reads the board again.
       if (qc.isMutating({ mutationKey: BOARD_MUTATION }) > 0) return;
+      // A read that started before this change would land after it and put the old card back.
+      // The change is shown now, and the read starts again so it also sees the change.
+      const reading = qc.isFetching({ queryKey: ["board"] }) > 0;
       for (const [key] of qc.getQueriesData<BoardData>({ queryKey: ["board"] })) {
         const filters = key[1];
         if (typeof filters !== "object" || filters === null) continue; // the assignee list
@@ -39,6 +42,7 @@ export function useLiveBoard(viewing: string): { status: LiveStatus; users: Pres
             : mergeCard(data, event.task, filters as BoardFilters);
         });
       }
+      if (reading) void qc.invalidateQueries({ queryKey: ["board"] });
     }
 
     const live = watchBoard({

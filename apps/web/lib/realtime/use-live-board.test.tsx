@@ -1,4 +1,4 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider, QueryObserver } from "@tanstack/react-query";
 import { act, renderHook } from "@testing-library/react";
 import type { ReactNode } from "react";
 import type { BoardData, BoardTask } from "@/lib/queries/tasks";
@@ -69,6 +69,18 @@ it("does not talk over the user's own move that is still being saved", () => {
   void saving.execute(undefined);
   act(() => handlers.onEvent({ type: "task.updated", task: card({ status: "done", version: 9 }) }));
   expect(items({})?.[0].status).toBe("todo");
+});
+
+it("starts a read that is already under way again, so it cannot bring back an older card", () => {
+  const read = vi.fn(() => new Promise<BoardData>(() => {}));
+  const watching = new QueryObserver(qc, { queryKey: ["board", {}], queryFn: read }).subscribe(() => {});
+  seed({}, card({}));
+  renderHook(() => useLiveBoard("board"), { wrapper });
+  const before = read.mock.calls.length;
+  act(() => handlers.onEvent({ type: "task.updated", task: card({ status: "done", version: 2 }) }));
+  expect(items({})?.[0].status).toBe("done");
+  expect(read.mock.calls.length).toBe(before + 1);
+  watching();
 });
 
 it("reports presence and status, and tells the socket where the page is", () => {
