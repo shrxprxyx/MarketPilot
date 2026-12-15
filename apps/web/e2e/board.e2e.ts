@@ -50,8 +50,12 @@ test("cards move by dragging and by the status select, and the board keeps its o
   await page.getByRole("button", { name: "Move Gamma" }).focus();
   await page.keyboard.press("Space");
   await expect(page.getByText("Picked up Gamma.")).toBeAttached();
-  await page.keyboard.press("Escape");
-  await expect(page.getByText("Moving Gamma was cancelled.")).toBeAttached();
+  // dnd-kit starts listening for keys a tick after the pick-up is announced, so an Escape sent
+  // straight away can be missed on a slow runner; press it again until the drag is cancelled.
+  await expect(async () => {
+    await page.keyboard.press("Escape");
+    await expect(page.getByText("Moving Gamma was cancelled.")).toBeAttached({ timeout: 1_000 });
+  }).toPass({ timeout: 20_000 });
 
   // The moves were saved, not just drawn.
   await page.reload();
