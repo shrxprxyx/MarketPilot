@@ -341,7 +341,7 @@ async def seed_generated(
         sources = await _snapshot(db, client_id)
         now = datetime.now(UTC)
         audit = Audit(
-            **common, type="website", url="https://juniper-coffee.example.com", status="done",
+            **common, type="website", url="https://juniper-coffee.example.com", status="succeeded",
             score=71, created_by=admin_id, started_at=now - timedelta(minutes=2), finished_at=now,
             summary={
                 "categories": {"technical": 80, "on_page": 58, "links": 70, "mobile": 88},
@@ -352,6 +352,12 @@ async def seed_generated(
             },
             raw={"pages": []},
         )  # fmt: skip
+        earlier = now - timedelta(days=35)  # last month's audit, so the report has a trend
+        db.add(Audit(
+            **common, type="website", url="https://juniper-coffee.example.com", status="succeeded",
+            score=64, created_by=admin_id, started_at=earlier - timedelta(minutes=2),
+            finished_at=earlier, summary={"categories": {}, "severity_counts": {}}, raw={"pages": []},
+        ))  # fmt: skip
         db.add(audit)
         await db.flush()
         for code, category, severity, title, detail, fix, metric in FINDINGS:

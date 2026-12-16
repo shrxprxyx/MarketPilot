@@ -331,14 +331,14 @@ def main() -> None:
         client_id = ensure_client(http, admin)
         seed_board(http, admin, client_id)
         seed_knowledge(http, admin, client_id)
-        seed_report(http, admin, client_id)
         wait_for_documents(http, admin, client_id)
         me = check(http.get("/me", headers=admin), "me").json()
         people = check(http.get("/tasks/assignees", headers=admin), "assignees").json()["items"]
         manager = next((a["user_id"] for a in people if a["email"] == PEOPLE["manager"]), None)
-    from generated import run  # noqa: PLC0415 - imports the app, which the API-only steps do not need
+        from generated import run  # noqa: PLC0415 - imports the app, which the API-only steps do not need
 
-    run(me["tenant_id"], client_id, me["user_id"], manager)
+        run(me["tenant_id"], client_id, me["user_id"], manager)
+        seed_report(http, admin, client_id)  # last: the report reads what run() just added
     print(f"done. Sign in as {ADMIN} / {PASSWORD}")
 
 
