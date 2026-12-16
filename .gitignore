@@ -8,6 +8,12 @@ __pycache__/
 node_modules/
 .next/
 CLAUDE.md
-docs
 .coverage
 .demo/
+
+# Only docs/phase-6 is committed from here: ignore everything else, then let that one folder back in.
+# (Files git already tracks stay tracked; ignoring does not untrack them.)
+/*
+!/docs/
+/docs/*
+!/docs/phase-6/
