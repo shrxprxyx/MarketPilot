@@ -174,6 +174,15 @@ def ensure_person(http: httpx.Client, admin: dict[str, str], email: str, role: s
     print(f"added {role} {email}")
 
 
+def seed_branding(http: httpx.Client, admin: dict[str, str]) -> None:
+    """A footer and a brand colour, so the report PDF shows the white-label look."""
+    body = {
+        "primary_color": "#1f6f43",
+        "report_footer": f"{AGENCY} · Portland · hello@harborpine.example",
+    }
+    check(http.put("/tenant/branding", json=body, headers=admin), "branding")
+
+
 def ensure_client(http: httpx.Client, admin: dict[str, str]) -> str:
     listed = check(http.get("/clients", headers=admin), "list clients").json()["items"]
     found = next((c for c in listed if c["name"] == CLIENT["name"]), None)
@@ -328,6 +337,7 @@ def main() -> None:
         admin = auth(ensure_admin(http))
         for role, email in PEOPLE.items():
             ensure_person(http, admin, email, role)
+        seed_branding(http, admin)
         client_id = ensure_client(http, admin)
         seed_board(http, admin, client_id)
         seed_knowledge(http, admin, client_id)

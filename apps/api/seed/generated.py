@@ -415,7 +415,15 @@ async def seed_generated(
             cost_usd="0.004",
             created_by=admin_id,
         )  # fmt: skip
-        db.add_all([blog, social])
+        older = ContentPiece(
+            **common, strategy_id=strategy.id, type="social", platform="instagram",
+            title="Cold brew season is here", status="published", target_keyword="cold brew coffee",
+            seo_score=69, voice_score=86, sources=sources, provider="sample",
+            model_used="sample-data", tokens_in=900, tokens_out=200, cost_usd="0.004",
+            created_by=admin_id, created_at=now - timedelta(days=35),
+            approved_at=now - timedelta(days=34), published_at=now - timedelta(days=33),
+        )  # fmt: skip
+        db.add_all([blog, social, older])
         await db.flush()
         t = tenant_id
         db.add_all([
@@ -428,7 +436,7 @@ async def seed_generated(
                 meta={"hashtags": ["#singleorigin", "#freshroasted"]}, is_selected=True),
         ])  # fmt: skip
     print(
-        f"added strategy {month} v1 with an audit, {len(TASKS)} tasks, {len(CALENDAR)} calendar items, 2 content pieces, {len(sources)} sources, {len(USAGE)} usage rows"
+        f"added strategy {month} v1 with an audit, {len(TASKS)} tasks, {len(CALENDAR)} calendar items, 3 content pieces, {len(sources)} sources, {len(USAGE)} usage rows"
     )
 
 

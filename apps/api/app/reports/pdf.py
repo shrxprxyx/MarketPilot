@@ -18,7 +18,7 @@ from xml.sax.saxutils import escape
 
 from reportlab.graphics.charts.barcharts import VerticalBarChart
 from reportlab.graphics.charts.linecharts import HorizontalLineChart
-from reportlab.graphics.shapes import Drawing
+from reportlab.graphics.shapes import Drawing, Rect, String
 from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
@@ -158,6 +158,13 @@ def _compare_chart(rows: list[tuple[str, float, float]], styles: _Styles) -> Dra
     chart.valueAxis.valueMin = 0
     chart.bars[0].fillColor, chart.bars[1].fillColor = styles.color, GREY
     drawing.add(chart)
+    # A legend, so a month at zero (an invisible bar) is still told apart from the other.
+    for x, fill, label in (
+        (CONTENT_WIDTH - 150, styles.color, "This month"),
+        (CONTENT_WIDTH - 75, GREY, "Last month"),
+    ):
+        drawing.add(Rect(x, 140, 7, 7, fillColor=fill, strokeColor=None))
+        drawing.add(String(x + 10, 140, label, fontSize=7))
     return drawing
 
 
